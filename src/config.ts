@@ -47,6 +47,13 @@ export const GEO_HINT =
   'в карточке сделки. Обычно они сходятся, но человек мог оставить заявку из поездки. ' +
   'Строки без расхода вынесены вниз отдельно.'
 
+/** Geo before the CRM is connected: Meta only, by the country the ad was shown in. */
+export const GEO_HINT_META =
+  'Расход, показы, клики и лиды — из Meta, по стране показа объявления. Квалы по странам появятся, ' +
+  'когда подключим выгрузку AmoCRM. «Самая дешёвая заявка» считается только для стран от 10 лидов: ' +
+  'пара случайных лидов — это шум, а не дешёвая страна.'
+export const GEO_LEDE_META = 'Расход и лиды из Meta по стране показа объявления. Квалы добавятся, когда подключим AmoCRM.'
+
 // Meta lead action types are consistent for this account (lead == fb_pixel_lead == onsite_web_lead).
 export const LEAD_HINT = 'Лид = событие «lead» из Meta (совпадает с pixel/onsite-лидом)'
 export const QUAL_HINT =

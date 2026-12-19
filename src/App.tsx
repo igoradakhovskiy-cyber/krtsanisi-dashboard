@@ -13,7 +13,7 @@ import {
 } from './lib/data'
 import { decryptDataset, fetchEncrypted, type EncBlob } from './lib/crypto'
 import { normalize } from './lib/adapt'
-import { TAB_LEDE } from './config'
+import { GEO_LEDE_META, TAB_LEDE } from './config'
 import Gate from './Gate'
 import { Banners, Footer, PageHead, Sidebar, TopBar, Vitals, type Tab, type TabId } from './Shell'
 import Overview from './Overview'
@@ -172,7 +172,9 @@ export default function App() {
   const tabs = useMemo(() => {
     if (!ds) return []
     return ALL_TABS.filter((t) => {
-      if (t.id === 'deals' || t.id === 'geo') return !!ds.crm
+      if (t.id === 'deals') return !!ds.crm
+      // the country cut comes from Meta itself, so Geo works before the CRM is connected
+      if (t.id === 'geo') return !!ds.geo_daily?.length
       if (t.id === 'placements') return !!ds.placement_daily
       return true
     })
@@ -192,7 +194,7 @@ export default function App() {
     const creatives = [...ads.entries()].filter(([k, imp]) => imp > 0 && idx.creativeByKey.has(k)).length
     return {
       deals: metrics.qual_leads ?? undefined,
-      geo: ds.crm ? geoTable(ds, idx, filters).filter((r) => !r.no_delivery).length : undefined,
+      geo: ds.geo_daily?.length ? geoTable(ds, idx, filters).filter((r) => !r.no_delivery).length : undefined,
       campaigns: camps.size,
       creatives,
     }
@@ -298,7 +300,7 @@ export default function App() {
             <PageHead
               ds={ds}
               title={current.title}
-              lede={current.id === 'overview' ? undefined : TAB_LEDE[current.id] ?? current.lede}
+              lede={current.id === 'overview' ? undefined : current.id === 'geo' && !ds.crm ? GEO_LEDE_META : TAB_LEDE[current.id] ?? current.lede}
               filters={filters}
               setFilters={setFilters}
               presets={presets}
