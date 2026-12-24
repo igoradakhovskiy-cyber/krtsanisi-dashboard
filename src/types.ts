@@ -143,7 +143,8 @@ export interface CrmUnmatched {
   macro: number // Meta never substituted {{campaign.name}} / {{ad.name}}
   unknown_campaign: number // older flight, outside the dashboard window
   unknown_ad: number // campaign matched, ad no longer in the account
-  no_utm: number // "—" in the UTM cells; on the funnel tab these are counted as WhatsApp quals
+  no_utm: number // no UTM at all: counted as WhatsApp leads and quals
+  test?: number // test deals, by name
   bad_date: number
   out_of_window: number
   examples: Record<string, string[]>
@@ -197,6 +198,7 @@ export interface Crm {
   qual_total: number // UTM-joined quals + WhatsApp quals
   /** Quals with no UTM at all — the site's WhatsApp button. Absent on older datasets. */
   qual_whatsapp?: number
+  leads_whatsapp?: number
   daily: CrmDaily[]
   status: CrmStatusRow[]
   geo: CrmGeoRow[]
@@ -255,7 +257,10 @@ export interface Metrics {
   spend: number
   impressions: number
   clicks: number
+  /** Meta leads (the site form) plus `wa_leads`. */
   leads: number
+  /** Deals without UTM: they came from the ad and wrote to WhatsApp, so Meta never saw them. */
+  wa_leads: number
   cpl: number
   cpm: number
   cpc: number

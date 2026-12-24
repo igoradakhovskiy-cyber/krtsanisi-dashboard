@@ -2,48 +2,38 @@
 /**
  * VR Krtsanisi dashboard — CRM layer from the AmoCRM export (a Google Sheet).
  *
- * STATUS 19.12.2026: the AmoCRM export does not exist yet. Until the SHEET_ID
- * secret is set this step SKIPS: the dataset ships without a `crm` block and
- * the dashboard shows Meta only (quals «ждёт CRM», no Deals / Geo tabs).
- *
- * The join and the header names below are inherited from the sheet-based
- * pipeline of The Reef and must be checked against the real export once it
- * exists: HEADERS (column names), QUAL_STATUSES (which Amo stages are a qual),
- * SHEET_UTC_OFFSET (the export's clock), SHEET_TAB.
+ * One row per deal: its CURRENT stage, when it was created and the ad's UTMs.
  *
  * ── How the join works ───────────────────────────────────────────────────────
- * The ads carry Meta's URL macros, and the landing page stores them per lead:
+ *   utm_campaign = campaign name  → the join key
+ *   utm_term     = {{adset.id}}   → quals per adset and per adset|ad
+ *   utm_content  = the ad name    → quals per creative
  *
- *   utm_id       = {{campaign.id}}  → only inside the «Landing page» URL
- *   utm_campaign = campaign name    → own column, fallback join key
- *   utm_term     = {{adset.id}}     → own column
- *   utm_content  = the ad name      → own column
- *
- * The campaign id comes first because it survives renames; the name is the
- * fallback. Adset ids let the UI show quals per adset and per adset|ad.
+ * A deal WITHOUT any UTM is ours too: the project has no other traffic, so it is
+ * someone who came from the ad and wrote to WhatsApp instead of filling in the
+ * form (client's rule, 24.12.2026). Meta never sees these leads, so they go under
+ * the pseudo-campaign WHATSAPP_ID and are added to the totals, never to a campaign.
  *
  * ── What counts as a qual ────────────────────────────────────────────────────
- * The sheet keeps only the CURRENT status of a lead. «Qualified» is set by the
- * «✅ Qualified lead» button in Telegram; the manager may later move the lead on
- * to «Meeting / presentation» or «Reserved». Those leads were qualified first,
- * so all three statuses count as a qual (QUAL_STATUSES).
+ * The stages listed under `qual` in src/crm-stages.json — the client's own list,
+ * from «Квалификация пройдена» down to the closed deal. The UI reads the same file.
+ * Once a qual, always a qual: the export keeps only the current stage, so every deal
+ * ever seen on a qualified one is remembered in the ledger (qual-ledger.mjs). Closed
+ * without a sale, it is shown as «Закрыто после квалификации» and still counts; sent
+ * back to an earlier stage, it stays on the last qualified stage it had.
  *
- * ── Dates and countries ──────────────────────────────────────────────────────
- * The sheet logs Zanzibar time (UTC+3); Meta reports in the account timezone
- * (Europe/Kiev). Each lead is moved to the account timezone before it is put on
- * a day, so a lead at 00:30 Zanzibar lands on the same day as the click.
- * Country = «IP country & city» (where the visitor was, like Meta's impression
- * country), falling back to «Phone country» when the IP lookup is empty.
+ * ── What is left out ─────────────────────────────────────────────────────────
+ * Deals created before the first day of ad delivery, and deals with the word
+ * «тест» / «test» in their name.
  *
- * The tab is readable by link, so this is a plain gviz CSV fetch — no OAuth.
- * That also means the sheet id is a key to the leads' personal data: it lives
- * only in the SHEET_ID secret (masked in the public Actions log), never in this
- * public repository, and the script does not print it.
- * Columns are looked up BY HEADER NAME: the Apps Script inserts columns
- * (Manager, 10.12.2026), and index addressing would silently shift.
+ * ── Dates ────────────────────────────────────────────────────────────────────
+ * The sheet logs Moscow time (UTC+3), Meta reports in the account timezone. Each
+ * deal is moved to the account timezone before it is put on a day.
  *
- * Personal data (name, phone, email, IP, comments) is never read into the
- * dataset — only dates, statuses, UTMs and countries leave this script.
+ * The sheet has no country, so there are no quals by country: Geo stays Meta only.
+ *
+ * The sheet itself is read by amo-sheet.mjs. Deal ids, names, budgets and links
+ * never get into the dataset — only dates, stages and UTMs do.
  *
  * No npm deps — Node 18+ global fetch only.
  */
@@ -52,109 +42,21 @@ import { promises as fs } from 'node:fs'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ruFromIso } from './countries.mjs'
+import { SHEET_ID, STAGES, makeDayOf, readDeals } from './amo-sheet.mjs'
+import { readLedger } from './ledger.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '..')
 const DATA_FILE = process.env.DATA_FILE || path.join(ROOT, '.data', 'latest.json')
 
 // ---------------------------------------------------------------- config ----
-const SHEET_ID = process.env.SHEET_ID || ''
-const SHEET_TAB = process.env.SHEET_TAB || 'Leads' // TODO: tab of the AmoCRM export
-/** Statuses that mean «this lead was qualified» (see the header comment). */
-const QUAL_STATUSES = ['Qualified', 'Meeting / presentation', 'Reserved']
-/** Hours the sheet's clock is ahead of UTC. TODO: check the AmoCRM export (Tbilisi is UTC+4). */
-const SHEET_UTC_OFFSET = 3
-
-/** Header name → key. A missing header fails the run loudly. */
-const HEADERS = {
-  date: /^Date\b/,
-  status: /^Status$/,
-  utm_campaign: /^utm_campaign$/,
-  utm_content: /^utm_content$/,
-  utm_term: /^utm_term$/,
-  landing: /^Landing page$/,
-  phone_country: /^Phone country$/,
-  ip_country: /^IP country & city$/,
-}
-
+/** Written by qual-ledger.mjs; without it a closed qual would silently stop being one. */
+const LEDGER_FILE = process.env.LEDGER_FILE || ''
+/** Same id as WHATSAPP_ID in src/config.ts. */
+const WHATSAPP_ID = 'whatsapp'
 // ------------------------------------------------------------- utilities ----
-/** RFC4180-ish CSV parser: handles quoted fields, escaped quotes and embedded newlines. */
-function parseCsv(text) {
-  const rows = []
-  let row = []
-  let field = ''
-  let inQuotes = false
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]
-    if (inQuotes) {
-      if (c === '"') {
-        if (text[i + 1] === '"') {
-          field += '"'
-          i++
-        } else inQuotes = false
-      } else field += c
-    } else if (c === '"') inQuotes = true
-    else if (c === ',') {
-      row.push(field)
-      field = ''
-    } else if (c === '\n' || c === '\r') {
-      if (c === '\r' && text[i + 1] === '\n') i++
-      row.push(field)
-      rows.push(row)
-      row = []
-      field = ''
-    } else field += c
-  }
-  if (field.length || row.length) {
-    row.push(field)
-    rows.push(row)
-  }
-  return rows
-}
-
-const cell = (row, i) => (i < 0 || row[i] === undefined ? '' : String(row[i]).trim())
 const norm = (s) => String(s || '').trim().toLowerCase()
 const looksLikeId = (s) => /^\d{10,}$/.test(String(s || '').trim())
-
-/** Pull one query parameter out of a landing URL, tolerating malformed URLs. */
-function queryParam(url, key) {
-  const raw = String(url || '')
-  if (!raw) return ''
-  const m = new RegExp(`[?&#]${key}=([^&#]*)`, 'i').exec(raw)
-  if (!m) return ''
-  try {
-    return decodeURIComponent(m[1].replace(/\+/g, ' ')).trim()
-  } catch {
-    return m[1].trim()
-  }
-}
-
-/**
- * "08.12.2026 1:43:40" (sheet clock, UTC+3) → "2026-12-07" in the account
- * timezone. Returns null on anything that is not a date.
- */
-function makeDayOf(timeZone) {
-  let fmt
-  try {
-    fmt = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
-  } catch {
-    fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv', year: 'numeric', month: '2-digit', day: '2-digit' })
-  }
-  return (raw) => {
-    const m = /^(\d{1,2})\.(\d{1,2})\.(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(String(raw).trim())
-    if (!m) return null
-    const [, d, mo, y, h = '0', mi = '0', s = '0'] = m
-    const utc = Date.UTC(+y, +mo - 1, +d, +h - SHEET_UTC_OFFSET, +mi, +s)
-    return fmt.format(new Date(utc)) // en-CA formats as YYYY-MM-DD
-  }
-}
-
-/** "GB, London" → "GB"; "US" → "US"; anything else → "". */
-function isoOf(raw) {
-  const m = /^([A-Z]{2})\b/.exec(String(raw || '').trim())
-  return m ? m[1] : ''
-}
 
 function bump(map, key, qual) {
   let v = map.get(key)
@@ -169,47 +71,21 @@ function bump(map, key, qual) {
 // ------------------------------------------------------------------- main ---
 async function main() {
   if (!SHEET_ID) {
-    // No AmoCRM export yet: publish Meta only rather than fail the whole build.
-    console.log('▶ CRM step skipped: SHEET_ID is not set (AmoCRM export not connected yet)')
+    // e.g. a fork or a local run without the sheet: publish Meta only rather than fail the build
+    console.log('▶ CRM step skipped: SHEET_ID is not set')
     return
   }
   if (!existsSync(DATA_FILE)) throw new Error(`${DATA_FILE} not found — run fetch-meta.mjs first`)
   const ds = JSON.parse(await fs.readFile(DATA_FILE, 'utf8'))
   const dayOf = makeDayOf(ds.account?.timezone || 'Europe/Kyiv')
 
-  const url =
-    `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv` +
-    `&sheet=${encodeURIComponent(SHEET_TAB)}`
-  console.log(`▶ CRM sheet · tab "${SHEET_TAB}"`)
-  const res = await fetch(url, { redirect: 'follow' })
-  if (!res.ok) {
-    throw new Error(
-      `sheet fetch failed: HTTP ${res.status}. ` +
-        'If link sharing was turned off, switch to a service account + Sheets API.',
-    )
-  }
-  const rows = parseCsv(await res.text()).filter((r) => r.some((c) => String(c).trim() !== ''))
-  if (!rows.length) throw new Error('sheet returned no rows')
-
-  // gviz does NOT 404 on a wrong tab name — it serves the first tab instead, so
-  // every header we rely on must be found, or the run stops here.
-  const hdr = rows[0].map((h) => String(h).trim())
-  const COL = {}
-  const missing = []
-  for (const [key, re] of Object.entries(HEADERS)) {
-    COL[key] = hdr.findIndex((h) => re.test(h))
-    if (COL[key] < 0) missing.push(`${key} (${re})`)
-  }
-  if (missing.length) {
-    console.error(`✖ headers not found: ${missing.join(', ')}`)
-    console.error(`  got: ${hdr.join(' | ')}`)
-    throw new Error('CRM header validation failed — wrong tab, or the sheet layout changed')
-  }
-  const body = rows.slice(1)
+  console.log('▶ CRM sheet (AmoCRM export)')
+  const ledger = LEDGER_FILE ? await readLedger(LEDGER_FILE) : null
+  if (!ledger) throw new Error('no qual ledger (LEDGER_FILE) — run scripts/qual-ledger.mjs first')
+  const body = await readDeals()
   console.log(`  ${body.length} data rows`)
 
   // ---- lookups from the Meta side -------------------------------------------
-  const campById = new Map(ds.campaigns.map((c) => [c.id, c]))
   const campByName = new Map(ds.campaigns.map((c) => [norm(c.name), c]))
   const adsetById = new Map(ds.adsets.map((s) => [s.id, s]))
   const adById = new Map(ds.ads.map((a) => [a.id, a]))
@@ -235,20 +111,18 @@ async function main() {
 
   const MIN = ds.date_min
   const MAX = ds.date_max
-  const qualSet = new Set(QUAL_STATUSES.map(norm))
 
   // ---- aggregate -------------------------------------------------------------
   const daily = new Map() // `${date}|${campaign_id}|${adset_id}|${ad_key}` -> {leads,qual}
   const stages = new Map() // `${date}|${campaign_id}|${status}` -> n
-  const geo = new Map() // `${date}|${campaign_id}|${iso}` -> {leads,qual}
   const unmatched = {
     unknown_campaign: 0,
     unknown_ad: 0,
     macro: 0,
-    no_utm: 0, // test rows and visitors who came without the ad's UTM
+    no_utm: 0, // counted as WhatsApp leads, see the header comment
     bad_date: 0,
-    out_of_window: 0,
-    unknown_country: 0,
+    out_of_window: 0, // created before the ads started
+    test: 0,
     examples: {},
   }
   const noteExample = (bucket, value) => {
@@ -259,12 +133,16 @@ async function main() {
   let inWindow = 0
   let matched = 0
   let qualTotal = 0
+  let whatsapp = 0
+  let whatsappQual = 0
   let adResolved = 0
   let adsetResolved = 0
-  const isoSeen = new Set()
+  const unknownStages = new Set()
 
-  for (const r of body) {
-    const iso = dayOf(cell(r, COL.date))
+  let keptQual = 0 // quals only the ledger still knows about
+
+  for (const d of body) {
+    const iso = dayOf(d.created)
     if (!iso) {
       unmatched.bad_date++
       continue
@@ -273,36 +151,53 @@ async function main() {
       unmatched.out_of_window++
       continue
     }
+    if (d.test) {
+      unmatched.test++
+      continue
+    }
     inWindow++
 
-    const landing = cell(r, COL.landing)
-    const rawCampId = queryParam(landing, 'utm_id')
-    const rawCampName = cell(r, COL.utm_campaign) || queryParam(landing, 'utm_campaign')
-    const status = cell(r, COL.status) || 'New'
-    const isQual = qualSet.has(norm(status))
+    if (!d.known) unknownStages.add(d.stage)
+    const was = ledger[d.id]
+    const isQual = d.qual || !!was
+    let stage = d.stage
+    if (isQual && !d.qual) {
+      stage = STAGES.lost.includes(d.stage) ? STAGES.lost_qual : was.stage
+      keptQual++
+    }
+    const addStage = (campaignId) => {
+      const sk = `${iso}|${campaignId}|${stage}`
+      stages.set(sk, (stages.get(sk) || 0) + 1)
+    }
 
-    if (!rawCampId && !rawCampName) {
+    if (Object.values(d.utm).every((v) => !v)) {
       unmatched.no_utm++
+      whatsapp++
+      if (isQual) whatsappQual++
+      bump(daily, `${iso}|${WHATSAPP_ID}||`, isQual)
+      addStage(WHATSAPP_ID)
       continue
     }
-    if (rawCampId.includes('{{') || rawCampName.includes('{{')) {
+
+    const rawCampaign = d.utm.campaign
+    if (rawCampaign.includes('{{')) {
       unmatched.macro++
-      noteExample('macro', rawCampId || rawCampName)
+      noteExample('macro', rawCampaign)
       continue
     }
-    const camp = campById.get(rawCampId) || campByName.get(norm(rawCampName))
+    const rawAdset = d.utm.term
+    const adset = adsetById.get(rawAdset)
+    // the name first; a campaign renamed since the click is still found by its adset
+    const camp = campByName.get(norm(rawCampaign)) || (adset && ds.campaigns.find((c) => c.id === adset.campaign_id))
     if (!camp) {
       unmatched.unknown_campaign++
-      noteExample('unknown_campaign', rawCampName || rawCampId)
+      noteExample('unknown_campaign', rawCampaign)
       continue
     }
-
-    const rawAdset = cell(r, COL.utm_term) || queryParam(landing, 'utm_term')
-    const adset = adsetById.get(rawAdset)
     const adsetKey = adset && adset.campaign_id === camp.id ? adset.id : ''
     if (adsetKey) adsetResolved++
 
-    const rawAd = cell(r, COL.utm_content) || queryParam(landing, 'utm_content')
+    const rawAd = d.utm.content
     const adKey = resolveAd(rawAd, camp.id)
     if (adKey) adResolved++
     else {
@@ -313,31 +208,21 @@ async function main() {
     matched++
     if (isQual) qualTotal++
     bump(daily, `${iso}|${camp.id}|${adsetKey}|${adKey || ''}`, isQual)
-
-    const sk = `${iso}|${camp.id}|${status}`
-    stages.set(sk, (stages.get(sk) || 0) + 1)
-
-    const country = isoOf(cell(r, COL.ip_country)) || isoOf(cell(r, COL.phone_country))
-    if (country) {
-      isoSeen.add(country)
-      bump(geo, `${iso}|${camp.id}|${country}`, isQual)
-    } else {
-      unmatched.unknown_country++
-      noteExample('unknown_country', cell(r, COL.ip_country) || cell(r, COL.phone_country) || '(пусто)')
-    }
+    addStage(camp.id)
   }
 
   const byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)
   ds.crm = {
     source: 'google_sheets',
     sheet_id: '', // kept out of the dataset too: the id opens the leads' personal data
-    tab: SHEET_TAB,
+    tab: 'AmoCRM',
     fetched_at: new Date().toISOString(),
-    qual_value: QUAL_STATUSES.join(' / '),
     rows_total: body.length,
     rows_in_window: inWindow,
     rows_matched: matched,
-    qual_total: qualTotal,
+    qual_total: qualTotal + whatsappQual,
+    leads_whatsapp: whatsapp,
+    qual_whatsapp: whatsappQual,
     ads_resolved: adResolved,
     adsets_resolved: adsetResolved,
     daily: [...daily.entries()]
@@ -346,23 +231,16 @@ async function main() {
         return { date, campaign_id, adset_id: adset_id || null, ad_key: ad_key || null, leads: v.leads, qual: v.qual }
       })
       .sort(byDate),
-    // the CURRENT status of each lead, by the day the lead came in (adapt.ts → crm.status)
+    // the CURRENT stage of each deal, by the day the deal came in (adapt.ts → crm.status)
     stages: [...stages.entries()]
       .map(([k, n]) => {
         const [date, campaign_id, stage] = k.split('|')
         return { date, campaign_id, stage, n }
       })
       .sort(byDate),
-    geo: [...geo.entries()]
-      .map(([k, v]) => {
-        const [date, campaign_id, country] = k.split('|')
-        return { date, campaign_id, country, leads: v.leads, qual: v.qual }
-      })
-      .sort(byDate),
+    geo: [], // no country in the export
     unmatched,
   }
-  ds.country_names = { ...(ds.country_names || {}) }
-  for (const iso of isoSeen) if (!ds.country_names[iso]) ds.country_names[iso] = ruFromIso(iso)
 
   await fs.writeFile(DATA_FILE, JSON.stringify(ds, null, 2))
   console.log(`✔ Wrote crm block into ${path.basename(DATA_FILE)}`)
@@ -378,18 +256,20 @@ async function main() {
   console.log(`  rows in window    ${inWindow}`)
   console.log(`  matched to Meta   ${matched}  (${rate.toFixed(1)}% of ${metaLeads} Meta leads)`)
   console.log(`  ad resolved       ${adResolved}/${matched} · adset resolved ${adsetResolved}/${matched}`)
-  console.log(`  qualified         ${qualTotal}  (${matched ? ((qualTotal / matched) * 100).toFixed(1) : 0}% of matched)`)
-  console.log(`  CPQL              $${qualTotal ? (metaSpend / qualTotal).toFixed(2) : '—'}`)
-  console.log(`  statuses          ${Object.entries(statusCount).map(([k, v]) => `${k} ${v}`).join(' · ')}`)
+  console.log(`  without utm       ${whatsapp} → WhatsApp`)
+  console.log(`  qualified         ${qualTotal + whatsappQual}  (${qualTotal} by utm + ${whatsappQual} WhatsApp)`)
+  console.log(`  kept as quals     ${keptQual} (closed or sent back after the qual)`)
+  console.log(`  CPQL              $${qualTotal + whatsappQual ? (metaSpend / (qualTotal + whatsappQual)).toFixed(2) : '—'}`)
+  console.log(`  stages            ${Object.entries(statusCount).map(([k, v]) => `${k} ${v}`).join(' · ')}`)
   console.log(
-    `  unmatched         macro ${unmatched.macro} · unknown campaign ${unmatched.unknown_campaign} · ` +
-      `unknown ad ${unmatched.unknown_ad} · no utm ${unmatched.no_utm} · out of window ${unmatched.out_of_window} · ` +
-      `no country ${unmatched.unknown_country}`,
+    `  left out          before the ads ${unmatched.out_of_window} · test ${unmatched.test} · bad date ${unmatched.bad_date} · ` +
+      `macro ${unmatched.macro} · unknown campaign ${unmatched.unknown_campaign} · unknown ad ${unmatched.unknown_ad}`,
   )
+  if (unknownStages.size) console.warn(`  ⚠ stages missing from src/crm-stages.json: ${[...unknownStages].join(' , ')}`)
   for (const [k, v] of Object.entries(unmatched.examples)) console.log(`    ${k}: ${v.join(' , ')}`)
 
   // Structural guards — real breakage, not day-to-day drift.
-  if (!inWindow) throw new Error('no CRM rows inside the dashboard window — check MIN_DATE / tab')
+  if (!inWindow) throw new Error('no CRM rows inside the dashboard window — check MIN_DATE / SHEET_GID')
   if (metaLeads >= 10 && rate < 50) {
     throw new Error(`CRM match rate ${rate.toFixed(1)}% is below the 50% floor — UTM join likely broken`)
   }

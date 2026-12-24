@@ -18,8 +18,9 @@ import {
   type StageRow,
 } from './lib/data'
 import { int, money, moneySmart, num1, pct } from './lib/format'
+import { reducedMotion } from './lib/spring'
 import { BASIS_HINT, BASIS_LABEL, QUAL_HINT, STAGE_HINT, STATUS_HINT, stageLabel } from './config'
-import { C, M, STATUS, inkOn, stageTone, statusTone } from './theme'
+import { C, M, SHADE, STATUS, inkOn, stageTone, statusTone } from './theme'
 import { Chips, Icon, InfoDot, Panel, PanelHead } from './ui'
 import type { ScreenProps } from './Shell'
 import Campaigns from './Campaigns'
@@ -280,7 +281,8 @@ function bestIndex(line: Line, cols: Column[]) {
 // --------------------------------------------------------------- screen ----
 
 export default function Compare({ ds, idx, filters, basis, setBasis }: ScreenProps) {
-  const [mode, setMode] = useState<Mode>('month')
+  // a project in its first month has nothing to compare by months yet
+  const [mode, setMode] = useState<Mode>(() => (ds.date_min.slice(0, 7) === ds.date_max.slice(0, 7) ? '7' : 'month'))
   const [sel, setSel] = useState(0)
   const [view, setView] = useState<View>('campaigns')
   const detail = useRef<HTMLDivElement>(null)
@@ -328,18 +330,21 @@ export default function Compare({ ds, idx, filters, basis, setBasis }: ScreenPro
   )
   const stageCount = ds.crm?.stage_defs?.length || 1
 
-  // a CRM with current statuses only: one row per status, in the board's order
+  // a CRM with current statuses only: one row per status someone is in, in the board's order
   const statusRows = useMemo(() => {
     if (!hasStatusSnapshot(ds)) return []
     const b = statusBoard(statusTotals(ds, idx, { from: ds.date_min, to: ds.date_max, lang: filters.lang }), 0)
-    return [...b.pipeline.map((r, i) => ({ r, side: false, i, n: b.pipeline.length })), ...b.side.map((r, i) => ({ r, side: true, i, n: 0 }))]
+    return [
+      ...b.pipeline.map((r, i) => ({ r, side: false, i, n: b.before.length })),
+      ...b.side.map((r, i) => ({ r, side: true, i, n: 0 })),
+    ].filter((x) => x.r.n > 0)
   }, [ds, idx, filters.lang])
 
   const current = cols[Math.min(sel, cols.length - 1)]
   const openDetail = (i: number, v: View) => {
     setSel(i)
     setView(v)
-    requestAnimationFrame(() => detail.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+    requestAnimationFrame(() => detail.current?.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' }))
   }
 
   const monthly = mode === 'month'
@@ -386,13 +391,13 @@ export default function Compare({ ds, idx, filters, basis, setBasis }: ScreenPro
                         type="button"
                         onClick={() => setSel(i)}
                         aria-pressed={on}
-                        className={`flex w-full flex-col items-end rounded-[10px] border px-3 py-2 text-right transition-colors ${
-                          on ? 'border-graphite bg-graphite text-white' : 'border-hair bg-white text-coal hover:bg-soft'
+                        className={`press ml-auto flex w-full max-w-[260px] flex-col items-end rounded-[10px] border px-3 py-2 text-right ${
+                          on ? 'border-graphite bg-graphite text-onink' : 'border-hair bg-card text-coal hover:bg-soft'
                         }`}
                       >
                         <span
                           className={`mb-1 h-[18px] rounded-[5px] px-1.5 text-[10.5px] font-[560] leading-[18px] ${
-                            c.p.tag ? (on ? 'bg-white/15 text-white' : 'bg-soft text-stone') : 'invisible'
+                            c.p.tag ? (on ? 'bg-onink/15 text-onink' : 'bg-soft text-stone') : 'invisible'
                           }`}
                         >
                           {c.p.tag || '·'}
@@ -404,7 +409,7 @@ export default function Compare({ ds, idx, filters, basis, setBasis }: ScreenPro
                         >
                           {c.p.label}
                         </span>
-                        <span className={`text-[11.5px] ${on ? 'text-white/65' : 'text-stone'}`}>
+                        <span className={`text-[11.5px] ${on ? 'text-onink/65' : 'text-stone'}`}>
                           {c.p.sub}
                         </span>
                       </button>
@@ -701,7 +706,7 @@ function Td({ on, children }: { on: boolean; children: ReactNode }) {
   return (
     <td
       className="border-b border-hair bg-card px-3 py-2.5 text-right align-middle transition-colors group-hover:bg-soft"
-      style={on ? { boxShadow: 'inset 0 0 0 999px rgba(24, 24, 27, 0.035)' } : undefined}
+      style={on ? { boxShadow: `inset 0 0 0 999px ${SHADE}` } : undefined}
     >
       {children}
     </td>
@@ -789,11 +794,11 @@ function OpenRow({
               <button
                 type="button"
                 onClick={() => onOpen(i)}
-                className="group/open inline-flex h-[30px] items-center gap-1.5 rounded-[8px] border border-hair2 bg-white pl-2.5 pr-1 text-[13px] font-semibold text-coal
+                className="group/open inline-flex h-[30px] items-center gap-1.5 rounded-[8px] border border-hair2 bg-card pl-2.5 pr-1 text-[13px] font-semibold text-coal
                            transition-colors hover:bg-soft"
               >
                 {int(n)}
-                <span className="grid h-[22px] w-[22px] place-items-center rounded-[6px] bg-soft text-stone transition-colors group-hover/open:bg-graphite group-hover/open:text-white">
+                <span className="grid h-[22px] w-[22px] place-items-center rounded-[6px] bg-soft text-stone transition-colors group-hover/open:bg-graphite group-hover/open:text-onink">
                   <Icon name="arrow" size={11} stroke={2.2} />
                 </span>
               </button>
@@ -825,8 +830,8 @@ function StepButton({
       disabled={disabled}
       aria-label={label}
       title={label}
-      className="grid h-8 w-8 place-items-center rounded-[9px] border border-hair2 bg-white text-coal
-                 transition-colors hover:bg-soft disabled:pointer-events-none disabled:opacity-35"
+      className="press hit grid h-8 w-8 place-items-center rounded-[9px] border border-hair2 bg-card text-coal
+                 hover:bg-soft disabled:pointer-events-none disabled:opacity-35"
     >
       <Icon name="chevron" size={15} stroke={2.2} className={dir === 'older' ? 'rotate-180' : ''} />
     </button>

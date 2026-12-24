@@ -14,7 +14,7 @@ import type {
   Metrics,
 } from '../types'
 import { LANGS } from '../types'
-import { STATUS_LOST, STATUS_PIPELINE, STATUS_SIDE, STATUS_WON, WHATSAPP_ID, statusLabel } from '../config'
+import { STATUS_BEFORE, STATUS_LOST, STATUS_LOST_QUAL, STATUS_PIPELINE, STATUS_QUAL, STATUS_SIDE, STATUS_WON, WHATSAPP_ID, statusLabel } from '../config'
 
 export interface Index {
   adById: Map<string, Ad>
@@ -37,6 +37,7 @@ export const EMPTY_METRICS: Metrics = {
   impressions: 0,
   clicks: 0,
   leads: 0,
+  wa_leads: 0,
   cpl: 0,
   cpm: 0,
   cpc: 0,
@@ -50,6 +51,9 @@ export const EMPTY_METRICS: Metrics = {
 /**
  * Meta metrics for `rows`, plus the CRM layer when `crmRows` is supplied.
  * Pass the CRM slice matching the SAME filter, otherwise CPQL is meaningless.
+ *
+ * Deals without UTM are leads Meta never saw (WhatsApp instead of the form), so
+ * they are added to its count — the price of a lead is over all of them.
  */
 export function aggregate(rows: DailyRow[], crmRows?: CrmDaily[] | null): Metrics {
   let spend = 0,
@@ -64,19 +68,23 @@ export function aggregate(rows: DailyRow[], crmRows?: CrmDaily[] | null): Metric
   }
   let crm_leads: number | null = null
   let qual_leads: number | null = null
+  let wa_leads = 0
   if (crmRows) {
     crm_leads = 0
     qual_leads = 0
     for (const c of crmRows) {
       crm_leads += c.leads
       qual_leads += c.qual
+      if (c.campaign_id === WHATSAPP_ID) wa_leads += c.leads
     }
   }
+  leads += wa_leads
   return {
     spend,
     impressions,
     clicks,
     leads,
+    wa_leads,
     cpl: leads ? spend / leads : 0,
     cpm: impressions ? (spend / impressions) * 1000 : 0,
     cpc: clicks ? spend / clicks : 0,
@@ -129,11 +137,12 @@ export function dailySeries(rows: DailyRow[], crmRows?: CrmDaily[] | null): DayS
     if (arr) arr.push(c)
     else crmByDate.set(c.date, [c])
   }
-  return [...byDate.entries()]
-    .sort((a, b) => (a[0] < b[0] ? -1 : 1))
-    .map(([date, rs]) => ({
+  // a day with a WhatsApp lead but no ad delivery is still a day of the period
+  return [...new Set([...byDate.keys(), ...crmByDate.keys()])]
+    .sort()
+    .map((date) => ({
       date,
-      ...aggregate(rs, crmRows ? crmByDate.get(date) || [] : null),
+      ...aggregate(byDate.get(date) || [], crmRows ? crmByDate.get(date) || [] : null),
     }))
 }
 
@@ -157,18 +166,21 @@ export interface Preset {
   to: string
 }
 
-/** Presets are relative to the latest data date, not wall-clock today. */
+/**
+ * Presets are relative to the latest data date, not wall-clock today. One that
+ * reaches past the first day of data would only repeat «Всё время», so it waits
+ * until there is enough history for it to mean something of its own.
+ */
 export function buildPresets(dateMin: string, dateMax: string): Preset[] {
   const to = dateMax
-  const clamp = (from: string) => maxDate(from, dateMin)
   const monthStart = to.slice(0, 8) + '01'
   return [
-    { key: '7', label: '7 дней', from: clamp(addDays(to, -6)), to },
-    { key: '14', label: '14 дней', from: clamp(addDays(to, -13)), to },
-    { key: '30', label: '30 дней', from: clamp(addDays(to, -29)), to },
-    { key: 'month', label: 'Этот месяц', from: clamp(monthStart), to },
+    { key: '7', label: '7 дней', from: addDays(to, -6), to },
+    { key: '14', label: '14 дней', from: addDays(to, -13), to },
+    { key: '30', label: '30 дней', from: addDays(to, -29), to },
+    { key: 'month', label: 'Этот месяц', from: monthStart, to },
     { key: 'all', label: 'Всё время', from: dateMin, to },
-  ]
+  ].filter((p) => p.key === 'all' || p.from > dateMin)
 }
 
 /** Language breakdown (EN / DE / RU) for the current filtered rows. */
@@ -636,12 +648,20 @@ export interface StatusRow {
   share: number
   won: boolean
   lost: boolean
+  /** place among the qualified stages, 0 = the first one; null before the qual and for the lost */
+  depth: number | null
   /** spend / n — only for won deals, the one status where a price per lead means something */
   cost: number | null
 }
 
 export interface StatusBoard {
   total: number
+  /**
+   * The pipeline in two parts: not qualified yet, and everyone who is or was a qual —
+   * so the second one always adds up to the quals on the tiles, the closed ones included.
+   */
+  before: StatusRow[]
+  qual: StatusRow[]
   pipeline: StatusRow[]
   side: StatusRow[]
 }
@@ -673,15 +693,20 @@ export function statusBoard(totals: Map<string, number>, spend: number): StatusB
       n,
       share: total ? (n / total) * 100 : 0,
       won,
-      lost: status === STATUS_LOST,
+      lost: status === STATUS_LOST || status === STATUS_LOST_QUAL,
+      depth: STATUS_QUAL.includes(status) ? STATUS_QUAL.indexOf(status) : null,
       cost: won && n ? spend / n : null,
     }
   }
-  const known = new Set([...STATUS_PIPELINE, ...STATUS_SIDE])
+  const known = new Set([...STATUS_PIPELINE, STATUS_LOST_QUAL, ...STATUS_SIDE])
   const extra = [...totals.keys()].filter((s) => !known.has(s)).sort((a, b) => totals.get(b)! - totals.get(a)!)
+  const before = STATUS_BEFORE.filter((s) => totals.has(s)).map(row)
+  const qual = [...STATUS_QUAL, ...(totals.has(STATUS_LOST_QUAL) ? [STATUS_LOST_QUAL] : [])].map(row)
   return {
     total,
-    pipeline: STATUS_PIPELINE.filter((s) => totals.has(s) || s === STATUS_WON).map(row),
+    before,
+    qual,
+    pipeline: [...before, ...qual],
     side: [...STATUS_SIDE.filter((s) => totals.has(s)), ...extra].map(row),
   }
 }

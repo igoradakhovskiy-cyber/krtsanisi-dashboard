@@ -31,6 +31,8 @@ interface SnapshotCrm {
   rows_in_window: number
   rows_matched: number
   qual_total: number
+  leads_whatsapp?: number
+  qual_whatsapp?: number
   daily: Crm['daily']
   stages?: { date: string; campaign_id: string; stage: string; n: number }[]
   geo: Crm['geo']
@@ -93,6 +95,8 @@ function fromSnapshot(c: SnapshotCrm): Crm {
     hist_rows_matched: 0,
     hist_unmatched: NO_UNMATCHED,
     qual_total: c.qual_total,
+    leads_whatsapp: c.leads_whatsapp,
+    qual_whatsapp: c.qual_whatsapp,
     daily: c.daily,
     status: (c.stages || []).map((r) => ({ date: r.date, campaign_id: r.campaign_id, status: r.stage, n: r.n })),
     geo: c.geo,

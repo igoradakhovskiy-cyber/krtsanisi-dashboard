@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { placementTable, type PlacementAgg } from './lib/data'
-import { int, money, moneySmart, num1, pct } from './lib/format'
+import { int, money, moneySmart, num1, pct, plural } from './lib/format'
 import { PLATFORM_LABEL, POSITION_LABEL, QUAL_EST_HINT } from './config'
 import { C, PLATFORM_COLOR, tint } from './theme'
 import { Chips, Dash, Empty, HexBlock, InfoDot, Kv, Panel, PanelHead, Sq } from './ui'
@@ -221,8 +221,8 @@ export default function Placements({ ds, idx, filters, crmRows }: ScreenProps) {
             {table.qual_whatsapp > 0 && (
               <>
                 {' '}
-                Ещё {int(table.qual_whatsapp)} квал(ов) пришли через WhatsApp без UTM — объявление, а значит и
-                плейсмент, у них неизвестны.
+                Ещё {int(table.qual_whatsapp)} {plural(table.qual_whatsapp, 'квал', 'квала', 'квалов')} без UTM (WhatsApp) в
+                таблицу не входят: их объявление, а значит и плейсмент, неизвестны.
               </>
             )}
           </p>

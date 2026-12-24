@@ -22,7 +22,7 @@ import {
 } from './config'
 import { CreativeModal, type CreativeItem } from './Creatives'
 import { C, M, WA_COLOR, inkOn, langColor, stageTone, tint } from './theme'
-import { Empty, Icon, InfoDot, LangTag, Panel, PanelHead } from './ui'
+import { Collapse, Empty, Icon, InfoDot, LangTag, Panel, PanelHead } from './ui'
 import type { ScreenProps } from './Shell'
 
 interface Group {
@@ -74,7 +74,7 @@ function Cells({
   return (
     <div className="flex shrink-0 items-center gap-2 text-[13.5px] tabular max-sm:w-full max-sm:justify-end max-sm:pb-2.5">
       <span className="w-20 text-right font-semibold text-coal sm:w-24">{noSpend ? dash : money(m.spend)}</span>
-      <span className="w-[52px] text-right text-coal">{noSpend ? dash : int(m.leads)}</span>
+      <span className="w-[52px] text-right text-coal">{noSpend ? int(crm?.leads || 0) : int(m.leads)}</span>
       <span className="w-[68px] text-right text-coal">{noSpend || !m.leads ? dash : moneySmart(m.cpl)}</span>
       {hasCrm && (
         <span className="w-[52px] text-right font-semibold" style={{ color: crm?.qual ? M.qual.ink : C.pebble }}>
@@ -137,8 +137,8 @@ function HeadRow({ hasCrm, stages }: { hasCrm: boolean; stages: CrmStageDef[] })
 function Chevron({ open }: { open: boolean }) {
   return (
     <span
-      className={`grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[6px] border transition-all duration-200 ${
-        open ? 'rotate-90 border-hair2 bg-white text-coal' : 'border-hair bg-soft text-stone'
+      className={`grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[6px] border transition-[rotate,background-color,color,border-color] duration-300 ease-[cubic-bezier(.22,1,.36,1)] ${
+        open ? 'rotate-90 border-hair2 bg-card text-coal' : 'border-hair bg-soft text-stone'
       }`}
     >
       <Icon name="chevron" size={12} stroke={2.2} />
@@ -148,6 +148,7 @@ function Chevron({ open }: { open: boolean }) {
 
 interface OpenAd {
   it: CreativeItem
+  from: HTMLElement
   context: string
 }
 
@@ -270,7 +271,7 @@ export default function Campaigns({ ds, idx, rows, crmRows, filters, basis }: Sc
                     setOpenAdset(null)
                   }}
                   aria-expanded={open}
-                  className={`flex w-full items-center text-left transition-colors max-sm:flex-wrap ${open ? 'bg-soft' : 'bg-card hover:bg-soft'}`}
+                  className={`flex w-full items-center text-left transition-colors max-sm:flex-wrap ${open ? 'bg-soft' : 'bg-card hover:bg-soft'} active:bg-soft2`}
                 >
                   <div className={`${STICKY} py-3 pl-3 pr-3`}>
                     <div
@@ -297,8 +298,9 @@ export default function Campaigns({ ds, idx, rows, crmRows, filters, basis }: Sc
                   </div>
                 </button>
 
-                {open && (
-                  <div className="rise pb-2">
+                <Collapse open={open}>
+                  {() => (
+                  <div className="pb-2">
                     <AdsetList
                       idx={idx}
                       rows={c.rows}
@@ -310,7 +312,7 @@ export default function Campaigns({ ds, idx, rows, crmRows, filters, basis }: Sc
                       stages={stages}
                       stageByCampAd={stageByCampAd}
                       stageCount={stageCount}
-                      onOpenAd={(ad, adsetName) => {
+                      onOpenAd={(ad, adsetName, from) => {
                         // Without an adset in the CRM, its leads and quals for this creative
                         // cover every adset of the campaign it runs in, so the Meta side is
                         // widened to the same scope — or CPQL would divide one adset's spend
@@ -322,6 +324,7 @@ export default function Campaigns({ ds, idx, rows, crmRows, filters, basis }: Sc
                         const adsets = new Set(scope.map((r) => idx.adById.get(r.ad_id)?.adset_id)).size
                         const name = camp?.name || c.id
                         setOpenAd({
+                          from,
                           it: adItem(
                             ad,
                             scope,
@@ -339,11 +342,12 @@ export default function Campaigns({ ds, idx, rows, crmRows, filters, basis }: Sc
                       }}
                     />
                   </div>
-                )}
+                  )}
+                </Collapse>
               </div>
             )
           })}
-          {(byCamp.get(WHATSAPP_ID)?.qual || stageByCamp.get(WHATSAPP_ID)) && (
+          {(byCamp.get(WHATSAPP_ID)?.leads || stageByCamp.get(WHATSAPP_ID)) && (
             <div className="flex items-center bg-card max-sm:flex-wrap">
               <div className={`${STICKY} py-3 pl-3 pr-3`}>
                 <span className="w-[22px]" />
@@ -370,13 +374,21 @@ export default function Campaigns({ ds, idx, rows, crmRows, filters, basis }: Sc
         </div>
       </div>
       {openAd && (
-        <CreativeModal it={openAd.it} idx={idx} context={openAd.context} onClose={() => setOpenAd(null)} />
+        <CreativeModal
+          key={`${openAd.it.group.key}|${openAd.context}`}
+          it={openAd.it}
+          from={openAd.from}
+          request={openAd}
+          idx={idx}
+          context={openAd.context}
+          onClose={() => setOpenAd(null)}
+        />
       )}
     </Panel>
   )
 }
 
-type OnOpenAd = (ad: Ad, adsetName: string | undefined) => void
+type OnOpenAd = (ad: Ad, adsetName: string | undefined, from: HTMLElement) => void
 
 function AdsetList({
   idx,
@@ -414,7 +426,7 @@ function AdsetList({
             <button
               onClick={() => setOpenAdset(open ? null : s.id)}
               aria-expanded={open}
-              className="flex w-full items-center gap-3 rounded-[9px] bg-card pr-3 text-left transition-colors hover:bg-soft max-sm:flex-wrap max-sm:gap-0"
+              className="flex w-full items-center gap-3 rounded-[9px] bg-card pr-3 text-left transition-colors hover:bg-soft active:bg-soft2 max-sm:flex-wrap max-sm:gap-0"
             >
               <div className={`${STICKY} rounded-l-[9px] py-2 pl-2`}>
                 <Chevron open={open} />
@@ -431,7 +443,8 @@ function AdsetList({
                 stageCount={stageCount}
               />
             </button>
-            {open && (
+            <Collapse open={open}>
+              {() => (
               <AdList
                 idx={idx}
                 rows={s.rows}
@@ -440,9 +453,10 @@ function AdsetList({
                 stages={stages}
                 stageByCampAd={stageByCampAd}
                 stageCount={stageCount}
-                onOpen={(ad) => onOpenAd(ad, adset?.name)}
+                onOpen={(ad, from) => onOpenAd(ad, adset?.name, from)}
               />
-            )}
+              )}
+            </Collapse>
           </div>
         )
       })}
@@ -467,7 +481,7 @@ function AdList({
   stages: CrmStageDef[]
   stageByCampAd: Map<string, Map<string, number>>
   stageCount: number
-  onOpen: (ad: Ad) => void
+  onOpen: (ad: Ad, from: HTMLElement) => void
 }) {
   const ads = rankGroups(rows, (r) => r.ad_id)
   return (
@@ -480,9 +494,9 @@ function AdList({
             key={a.id}
             type="button"
             disabled={!ad}
-            onClick={() => ad && onOpen(ad)}
+            onClick={(e) => ad && onOpen(ad, e.currentTarget)}
             title={ad ? `Открыть креатив ${ad.name}` : undefined}
-            className="group/ad flex w-full items-center gap-3 rounded-[9px] bg-card pr-3 text-left transition-colors hover:bg-soft max-sm:flex-wrap max-sm:gap-0"
+            className="group/ad flex w-full items-center gap-3 rounded-[9px] bg-card pr-3 text-left transition-colors hover:bg-soft active:bg-soft2 max-sm:flex-wrap max-sm:gap-0"
           >
             <div className={`${STICKY} rounded-l-[9px] py-1.5 pl-2`}>
               <span className="w-[22px]" />
@@ -501,7 +515,7 @@ function AdList({
               <span className="min-w-0 truncate text-[13px] text-stone transition-colors group-hover/ad:text-coal max-sm:whitespace-normal max-sm:[overflow-wrap:anywhere]">
                 {ad?.name || a.id}
               </span>
-              <span className="grid h-6 w-6 shrink-0 place-items-center rounded-[7px] border border-hair2 bg-white text-coal opacity-0 transition-opacity group-hover/ad:opacity-100 group-focus-visible/ad:opacity-100">
+              <span className="grid h-6 w-6 shrink-0 place-items-center rounded-[7px] border border-hair2 bg-card text-coal opacity-0 transition-opacity group-hover/ad:opacity-100 group-focus-visible/ad:opacity-100">
                 <Icon name="arrow" size={11} stroke={2.2} />
               </span>
             </div>

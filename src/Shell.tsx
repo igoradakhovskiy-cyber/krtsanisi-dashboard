@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CrmDaily, CrmHealth, DailyRow, Dataset, Lang, Metrics } from './types'
 import { LANGS } from './types'
 import {
@@ -12,9 +12,11 @@ import {
   type Preset,
 } from './lib/data'
 import { compact, dateFull, dateHuman, int, money, moneySmart, num1, pct, plural } from './lib/format'
-import { CRM_SOURCE_NOTE, LANG_LABEL, QUAL_HINT, REFRESH_URL, STALE_AFTER_HOURS, isAdmin } from './config'
-import { C, M, STATUS, langColor } from './theme'
-import { Btn, Chips, FloatTip, Icon, InfoDot, Meter, Pill, Status, ThinBars, TipRow } from './ui'
+import { CRM_SOURCE_NOTE, LEAD_HINT, LEAD_SOURCE_NOTE, LANG_LABEL, QUAL_HINT, REFRESH_URL, STALE_AFTER_HOURS, isAdmin } from './config'
+import { ALARM, C, M, STATUS, iconOn, langColor } from './theme'
+import { ThemeToggle } from './ThemeToggle'
+import { Btn, Chips, FloatTip, Icon, InfoDot, Meter, Pill, Status, ThinBars, TipRow, useEdges } from './ui'
+import { reducedMotion } from './lib/spring'
 
 export type TabId = 'overview' | 'compare' | 'deals' | 'geo' | 'campaigns' | 'placements' | 'creatives'
 export interface Tab {
@@ -70,7 +72,7 @@ export const planMonth = (ds: Dataset) => MONTH_NOM[Number(ds.date_max.slice(5, 
 const moneyShort = (n: number) => '$' + compact(n)
 
 /** The finance logo mark: a conic ring in the four meaning colours. */
-function LogoMark({ size = 22, hole = '#fafafa' }: { size?: number; hole?: string }) {
+function LogoMark({ size = 22, hole = 'var(--color-side)' }: { size?: number; hole?: string }) {
   return (
     <span
       aria-hidden
@@ -123,12 +125,31 @@ export function Sidebar({
     return { total: aggregate(all).spend, split: splitByLang(all, idx) }
   }, [ds, idx, filters])
 
+  // on phones the screens are a strip: the current one must be in sight after a
+  // switch, wherever the switch came from
+  const strip = useRef<HTMLElement>(null)
+  const settled = useRef(false)
+  useEdges(strip)
+  useLayoutEffect(() => {
+    const el = strip.current
+    const on = el?.querySelector<HTMLElement>('[aria-selected="true"]')
+    if (!el || !on) return
+    if (el.scrollWidth > el.clientWidth + 1) {
+      const left = el.scrollLeft + on.getBoundingClientRect().left - el.getBoundingClientRect().left
+      el.scrollTo({
+        left: left - (el.clientWidth - on.offsetWidth) / 2,
+        behavior: settled.current && !reducedMotion() ? 'smooth' : 'auto',
+      })
+    }
+    settled.current = true
+  }, [tab])
+
   let lastSection: string | undefined
   return (
     <aside
       aria-label="Навигация"
-      className="sticky top-0 z-25 flex items-center gap-2 border-b border-hair bg-side px-3 py-2 pt-[max(8px,env(safe-area-inset-top))]
-                 nav:h-screen nav:flex-col nav:items-stretch nav:gap-1 nav:overflow-y-auto nav:border-b-0 nav:border-r nav:px-3 nav:py-3.5
+      className="bar bar-side sticky top-0 z-25 flex items-center gap-2 px-3 py-2 pt-[max(8px,env(safe-area-inset-top))]
+                 nav:h-screen nav:flex-col nav:items-stretch nav:gap-1 nav:overflow-y-auto nav:px-3 nav:py-3.5
                  xl:top-3.5 xl:h-[calc(100vh-28px)]"
     >
       <div className="flex items-center gap-[9px] text-[16px] font-[650] tracking-[-0.02em] nav:px-2 nav:pb-3.5 nav:pt-1">
@@ -137,10 +158,11 @@ export function Sidebar({
       </div>
 
       <nav
+        ref={strip}
         data-tabbar
         role="tablist"
         aria-label="Разделы дашборда"
-        className="nav-fade no-scrollbar flex min-w-0 flex-1 gap-0.5 overflow-x-auto pr-7 nav:grid nav:flex-none nav:overflow-visible nav:pr-0"
+        className="edges no-scrollbar flex min-w-0 flex-1 gap-0.5 overflow-x-auto nav:grid nav:flex-none nav:overflow-visible"
       >
         {tabs.map((t) => {
           const head = t.section && t.section !== lastSection ? t.section : null
@@ -157,7 +179,7 @@ export function Sidebar({
                 aria-current={on ? 'page' : undefined}
                 data-tab={t.id}
                 onClick={() => setTab(t.id)}
-                className={`flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-[9px] px-2.5 py-[7px] text-left text-[13.5px] nav:w-full nav:py-2 nav:text-[14px] ${
+                className={`press-soft flex min-h-9 shrink-0 items-center gap-2.5 whitespace-nowrap rounded-[9px] px-2.5 py-[7px] text-left text-[13.5px] nav:w-full nav:py-2 nav:text-[14px] ${
                   on ? 'bg-soft2 font-[620] text-coal' : 'font-[520] text-ink2 hover:bg-soft2 hover:text-coal'
                 }`}
               >
@@ -171,6 +193,7 @@ export function Sidebar({
           )
         })}
       </nav>
+      <ThemeToggle phone />
 
       {/* streams — where the finance page lists its accounts */}
       {streams.split.length > 1 && (
@@ -211,7 +234,7 @@ export function Sidebar({
           }
         >
           <span
-            className={`h-2 w-2 shrink-0 rounded-full ${f.stale ? '' : 'animate-pulse'}`}
+            className="h-2 w-2 shrink-0 rounded-full"
             style={{ background: f.stale ? C.ember : C.moss }}
           />
           <span className="tabular">
@@ -224,7 +247,7 @@ export function Sidebar({
             href={REFRESH_URL}
             target="_blank"
             rel="noreferrer"
-            className="flex items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-[14px] font-[520] text-ink2 hover:bg-soft2 hover:text-coal"
+            className="press-soft flex items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-[14px] font-[520] text-ink2 hover:bg-soft2 hover:text-coal"
             title="Открыть GitHub Actions и нажать Run workflow — пересборка занимает ~2 минуты"
           >
             <Icon name="refresh" size={16} className="text-stone" />
@@ -235,7 +258,7 @@ export function Sidebar({
           <button
             type="button"
             onClick={onLogout}
-            className="flex items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left text-[14px] font-[520] text-ink2 hover:bg-soft2 hover:text-coal"
+            className="press-soft flex items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left text-[14px] font-[520] text-ink2 hover:bg-soft2 hover:text-coal"
           >
             <Icon name="logout" size={16} className="text-stone" />
             Выйти
@@ -268,11 +291,11 @@ function StreamRow({
       type="button"
       onClick={onClick}
       aria-pressed={on}
-      className={`grid w-full grid-cols-[26px_minmax(0,1fr)_auto] items-center gap-2.5 rounded-[9px] px-2.5 py-[7px] text-left ${
+      className={`press-soft grid w-full grid-cols-[26px_minmax(0,1fr)_auto] items-center gap-2.5 rounded-[9px] px-2.5 py-[7px] text-left ${
         on ? 'bg-soft2' : 'hover:bg-soft2'
       }`}
     >
-      <span className="grid h-6 w-6 place-items-center rounded-[7px] text-[10px] font-bold text-white" style={{ background: color }}>
+      <span className="grid h-6 w-6 place-items-center rounded-[7px] text-[10px] font-bold" style={{ background: color, color: iconOn(color) }}>
         {code}
       </span>
       <span className="min-w-0">
@@ -299,7 +322,7 @@ export function TopBar({
   setFilters: (f: Filters) => void
 }) {
   return (
-    <header className="sticky top-0 z-20 hidden items-center gap-3.5 border-b border-hair bg-white/90 px-6 py-3 backdrop-blur-[10px] nav:flex">
+    <header className="bar sticky top-0 z-20 hidden items-center gap-3.5 px-6 py-3 nav:flex">
       <div className="flex min-w-0 items-center gap-2 whitespace-nowrap text-[13.5px]">
         <span className="truncate text-stone">{ds.project}</span>
         <Icon name="chevron" size={13} className="text-pebble" />
@@ -308,6 +331,7 @@ export function TopBar({
       <div className="ml-auto flex items-center gap-2.5">
         <StaleChip ds={ds} />
         <LangChips ds={ds} filters={filters} setFilters={setFilters} />
+        <ThemeToggle />
         {isAdmin() && (
           <Btn primary href={REFRESH_URL} title="Открыть GitHub Actions и нажать Run workflow — пересборка занимает ~2 минуты">
             <Icon name="refresh" size={15} />
@@ -365,6 +389,8 @@ export function PageHead({
   presets: Preset[]
   dates?: boolean
 }) {
+  const line = useRef<HTMLDivElement>(null)
+  useEdges(line)
   const activePreset = presets.find((p) => p.from === filters.from && p.to === filters.to)?.key
   return (
     <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
@@ -374,11 +400,12 @@ export function PageHead({
         </h1>
         {lede && <p className="mt-[3px] text-[13.5px] text-stone">{lede}</p>}
       </div>
-      <div className="no-scrollbar -mx-3.5 flex w-[calc(100%+28px)] items-center gap-2 overflow-x-auto px-3.5 nav:mx-0 nav:w-auto nav:flex-wrap nav:justify-end nav:overflow-visible nav:px-0">
-        {dates ? (
-          <>
+      {/* on phones: the presets on one line, the dates on the next — both in sight */}
+      <div className="flex w-full min-w-0 flex-wrap items-center gap-2 nav:w-auto nav:justify-end">
+        {dates && (
             <Chips
               label="Период"
+              className="max-sm:flex max-sm:w-full max-sm:[&>.seg]:flex-auto max-sm:[&>.seg]:px-1.5 max-sm:[&>.seg]:text-[12.5px]"
               value={(activePreset || '') as string}
               onChange={(k) => {
                 const p = presets.find((x) => x.key === k)
@@ -386,10 +413,12 @@ export function PageHead({
               }}
               options={presets.map((p) => ({ value: p.key, label: p.label, title: `${dateFull(p.from)} – ${dateFull(p.to)}` }))}
             />
+        )}
+        <div ref={line} className="edges no-scrollbar -mx-3.5 flex min-w-0 items-center gap-2 overflow-x-auto px-3.5 max-sm:w-[calc(100%+28px)] sm:mx-0 sm:px-0 nav:overflow-visible">
+        {dates ? (
             <DateRange ds={ds} filters={filters} setFilters={setFilters} custom={!activePreset} />
-          </>
         ) : (
-          <span className="inline-flex h-9 shrink-0 items-center gap-[7px] rounded-[10px] border border-hair2 bg-white px-3.5 text-[13.5px] font-[560] text-ink2">
+          <span className="inline-flex h-9 shrink-0 items-center gap-[7px] rounded-[10px] border border-hair2 bg-card px-3.5 text-[13.5px] font-[560] text-ink2">
             <Icon name="calendar" size={15} className="text-stone" />
             Все данные с {dateFull(ds.date_min)} по {dateFull(ds.date_max)}
           </span>
@@ -398,6 +427,7 @@ export function PageHead({
           <StaleChip ds={ds} />
           <LangChips ds={ds} filters={filters} setFilters={setFilters} />
         </span>
+        </div>
       </div>
     </div>
   )
@@ -415,11 +445,11 @@ function DateRange({
   /** dates picked by hand rather than by a preset: the field takes the active edge */
   custom: boolean
 }) {
-  const input = 'tabular min-w-0 bg-transparent text-[13px] font-[560] text-coal outline-none [color-scheme:light]'
+  const input = 'tabular min-w-0 bg-transparent text-[13px] font-[560] text-coal outline-none'
   return (
     <label
-      className={`flex h-9 shrink-0 items-center gap-2 rounded-[10px] border bg-white px-3 transition-colors ${
-        custom ? 'border-[#257de0] shadow-[0_0_0_3px_rgba(37,125,224,.12)]' : 'border-hair2 hover:bg-soft'
+      className={`flex h-9 shrink-0 items-center gap-2 rounded-[10px] border bg-card px-3 transition-colors ${
+        custom ? 'border-blue shadow-[0_0_0_3px_rgba(37,125,224,.12)]' : 'border-hair2 hover:bg-soft'
       }`}
     >
       <Icon name="calendar" size={15} className="text-stone" />
@@ -543,11 +573,15 @@ export function Vitals({
     const vals = bs.map((b) => (b[den] ? b[num] / b[den] : 0))
     const seen = vals.filter((v) => v > 0)
     const total = den === 'leads' ? m.leads : m.qual_leads || 0
+    const [lo, hi] = [Math.min(...seen), Math.max(...seen)]
+    // days without a single one have no price but did spend, so with few of them the
+    // period's price can fall outside the daily range — then the range only confuses
+    const fair = seen.length > 1 && total > 0 && m.spend / total >= lo && m.spend / total <= hi
     return {
-      // too few days with a price for a trend: the formula itself, so the tile is never blank
+      // no fair range to show: the formula itself, so the tile is never blank
       note:
-        seen.length > 1
-          ? `по дням от ${moneySmart(Math.min(...seen))} до ${moneySmart(Math.max(...seen))}`
+        fair
+          ? `по дням от ${moneySmart(lo)} до ${moneySmart(hi)}`
           : `${money(m.spend)} расхода / ${int(total)} ${unit}`,
       viz:
         seen.length > 1 ? (
@@ -583,7 +617,18 @@ export function Vitals({
       color: M.leads.c,
       value: int(m.leads),
       pill: planPill(month.leads, p.leads, `${int(month.leads)} из ${int(p.leads)}`),
-      note: p.leads > 0 ? planNote(month.leads, p.leads, int) : pace(m.leads, num1),
+      hint: LEAD_HINT,
+      note:
+        p.leads > 0 ? (
+          planNote(month.leads, p.leads, int)
+        ) : m.wa_leads ? (
+          <>
+            <b className="font-semibold text-coal">{int(m.leads - m.wa_leads)}</b> с формы,{' '}
+            <b className="font-semibold text-coal">{int(m.wa_leads)}</b> из WhatsApp
+          </>
+        ) : (
+          pace(m.leads, num1)
+        ),
       viz: bs.length > 1 && <ThinBars values={bs.map((b) => b.leads)} color={M.leads.c} tip={sparkTip('leads', 'Лиды', M.leads.c, int)} />,
     },
     {
@@ -621,7 +666,12 @@ export function Vitals({
       color: M.rate.c,
       value: hasCrm ? pct(m.qual_rate!, 1) : '—',
       note: hasCrm ? `из ${int(m.crm_leads || 0)} лидов в CRM` : undefined,
-      viz: hasCrm && <Meter value={m.qual_rate || 0} color={M.rate.c} />,
+      // same 34px slot as the bars and the target meters, so all six pictures sit on one line
+      viz: hasCrm && (
+        <div className="py-3">
+          <Meter value={m.qual_rate || 0} color={M.rate.c} />
+        </div>
+      ),
     },
   ]
 
@@ -642,9 +692,9 @@ function Kpi({ label, icon, color, value, hint, pill, note, viz }: KpiProps) {
   // With the pill sharing the title row, it wrapped in some tiles and not in
   // others, and the big figures stood at different heights.
   return (
-    <div className="kpi-dots relative grid min-w-0 grid-rows-[auto_auto_auto_auto_1fr] overflow-hidden rounded-[14px] border border-hair bg-white px-3.5 pb-3.5 pt-3.5 shadow-[0_1px_2px_rgba(24,24,27,.04)] sm:px-[18px] sm:pt-4">
+    <div className="kpi-dots relative grid min-w-0 grid-rows-[auto_auto_auto_auto_1fr] overflow-hidden rounded-[14px] border border-hair bg-card px-3.5 pb-3.5 pt-3.5 shadow-[0_1px_2px_rgba(24,24,27,.04)] sm:px-[18px] sm:pt-4">
       <div className="relative z-[1] flex min-w-0 items-center gap-2 text-[13.5px] font-[520] text-ink2">
-        <span className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-[5px] text-white" style={{ background: color }}>
+        <span className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-[5px]" style={{ background: color, color: iconOn(color) }}>
           <Icon name={icon} size={12} stroke={2.1} />
         </span>
         <span className="truncate">{label}</span>
@@ -705,7 +755,7 @@ export function Banners({ ds }: { ds: Dataset }) {
           key={id}
           role="status"
           className="grid grid-cols-[26px_minmax(0,1fr)] gap-3 rounded-[14px] border px-4 py-3.5"
-          style={{ borderColor: '#f3c4c4', background: '#fffafa' }}
+          style={{ borderColor: ALARM.line, background: ALARM.bg }}
         >
           <span className="grid h-[26px] w-[26px] place-items-center rounded-full" style={{ background: STATUS.bad.bg, color: STATUS.bad.fg }}>
             <Icon name="alert" size={14} stroke={2} />
@@ -770,7 +820,7 @@ export function Footer({ ds }: { ds: Dataset }) {
         <span className="nav:hidden"> · данные на {f.at}</span>
       </span>
       <span>
-        Обновляется автоматически каждые 3 часа · лид = событие «lead»{ds.crm ? ` · ${CRM_SOURCE_NOTE}` : ''}
+        Обновляется автоматически каждые 3 часа · {ds.crm ? `${LEAD_SOURCE_NOTE} · ${CRM_SOURCE_NOTE}` : 'лид = событие «lead»'}
       </span>
     </footer>
   )

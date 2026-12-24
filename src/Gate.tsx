@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { reducedMotion } from './lib/spring'
 import { STATUS } from './theme'
 import { Icon } from './ui'
 import { LogoMark } from './Shell'
@@ -18,6 +19,7 @@ export default function Gate({
   onSubmit: (pw: string, remember: boolean) => Promise<boolean>
 }) {
   const input = useRef<HTMLInputElement>(null)
+  const field = useRef<HTMLDivElement>(null)
   const [show, setShow] = useState(false)
   const [remember, setRemember] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -36,7 +38,15 @@ export default function Gate({
     setBusy(true)
     const ok = await onSubmit(pw, remember)
     setBusy(false)
-    if (!ok) input.current?.select()
+    if (!ok) {
+      input.current?.select()
+      // the field says «no» the way a login window does; the red line below says why
+      if (!reducedMotion())
+        field.current?.animate(
+          { transform: ['none', 'translateX(-9px)', 'translateX(7px)', 'translateX(-4px)', 'translateX(2px)', 'none'] },
+          { duration: 380, easing: 'ease-out' },
+        )
+    }
   }
 
   return (
@@ -44,11 +54,11 @@ export default function Gate({
       <form
         onSubmit={submit}
         noValidate
-        className="rise grid w-full max-w-[380px] gap-3.5 rounded-[18px] border border-hair2 bg-white p-7
+        className="rise grid w-full max-w-[380px] gap-3.5 rounded-[18px] border border-hair2 bg-card p-7
                    shadow-[0_12px_32px_rgba(24,24,27,.14),0_2px_6px_rgba(24,24,27,.06)]"
       >
         <div className="flex items-center gap-2.5 text-[20px] font-[650] tracking-[-0.02em]">
-          <LogoMark size={24} hole="#fff" />
+          <LogoMark size={24} hole="var(--color-card)" />
           {project}
         </div>
         <p className="-mt-1 text-[13.5px] text-stone">Рекламный дашборд. Данные зашифрованы и откроются после ввода пароля.</p>
@@ -56,7 +66,11 @@ export default function Gate({
         <label htmlFor="gate-pw" className="sr-only">
           Пароль
         </label>
-        <div className="flex h-11 items-center rounded-[10px] border border-hair2 bg-soft pr-1 transition-colors focus-within:border-[#257de0] focus-within:bg-white">
+        <div
+          ref={field}
+          className="flex h-11 items-center rounded-[10px] border border-hair2 bg-soft pr-1 transition-[border-color,background-color,box-shadow]
+                     focus-within:border-blue focus-within:bg-card focus-within:shadow-[0_0_0_3px_rgba(37,125,224,.14)]"
+        >
           <input
             id="gate-pw"
             ref={input}
@@ -72,7 +86,7 @@ export default function Gate({
             onClick={() => setShow((s) => !s)}
             aria-label={show ? 'Скрыть пароль' : 'Показать пароль'}
             aria-pressed={show}
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-[8px] text-pebble transition-colors hover:bg-soft2 hover:text-coal"
+            className="press grid h-9 w-9 shrink-0 place-items-center rounded-[8px] text-pebble hover:bg-soft2 hover:text-coal"
           >
             <Icon name={show ? 'eyeOff' : 'eye'} size={18} />
           </button>
@@ -84,14 +98,14 @@ export default function Gate({
               type="checkbox"
               checked={remember}
               onChange={(e) => setRemember(e.target.checked)}
-              className="peer absolute inset-0 m-0 cursor-pointer appearance-none rounded-[5px] border-[1.5px] border-[#d4d4d8] bg-white
+              className="peer absolute inset-0 m-0 cursor-pointer appearance-none rounded-[5px] border-[1.5px] border-[var(--scroll)] bg-card
                          transition-colors checked:border-coal checked:bg-coal"
             />
             <Icon
               name="check"
               size={12}
               stroke={2.6}
-              className="pointer-events-none relative text-white opacity-0 transition-opacity peer-checked:opacity-100"
+              className="pointer-events-none relative text-onink opacity-0 transition-opacity peer-checked:opacity-100"
             />
           </span>
           Запомнить на этом устройстве
@@ -110,8 +124,8 @@ export default function Gate({
         <button
           type="submit"
           disabled={busy}
-          className="flex h-11 w-full items-center justify-center gap-1.5 rounded-[10px] bg-coal text-[14.5px] font-[560] text-white
-                     transition-[filter] hover:brightness-[1.15] disabled:cursor-wait disabled:opacity-70"
+          className="press-soft flex h-11 w-full items-center justify-center gap-1.5 rounded-[10px] bg-coal text-[14.5px] font-[560] text-onink
+                     hover:brightness-[1.15] disabled:cursor-wait disabled:opacity-70"
         >
           {busy ? 'Проверяю пароль…' : 'Открыть дашборд'}
         </button>

@@ -17,10 +17,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # the memory of quals first: the build below must not miss one
+  ledger:
+    uses: ./.github/workflows/quals.yml
+    permissions:
+      contents: write
+    secrets: inherit
+
   build:
+    needs: ledger
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: quals
+          path: state
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -36,13 +48,15 @@ jobs:
           META_API_VERSION: v21.0
         run: node scripts/fetch-meta.mjs
 
-      # Reads the AmoCRM export (a Google Sheet) by link — no OAuth. Until the
-      # SHEET_ID secret exists the step skips and the dashboard shows Meta only.
-      # The sheet id is a SECRET, not a variable: the sheet holds names and phones,
-      # and this repository and its Actions logs are public.
+      # Reads the AmoCRM export (a Google Sheet) by link — no OAuth. Without the
+      # SHEET_ID secret the step skips and the dashboard shows Meta only.
+      # The sheet id is a SECRET, not a variable: it opens the list of deals, and
+      # this repository and its Actions logs are public.
       - name: Join CRM data from Google Sheets
         env:
           SHEET_ID: ${{ secrets.SHEET_ID }}
+          QUAL_LEDGER_KEY: ${{ secrets.QUAL_LEDGER_KEY }}
+          LEDGER_FILE: state/quals.json
         run: node scripts/fetch-crm.mjs
 
       - name: Encrypt dataset with the dashboard password

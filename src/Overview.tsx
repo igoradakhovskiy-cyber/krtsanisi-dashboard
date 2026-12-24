@@ -29,12 +29,13 @@ import {
   QUAL_HINT,
   STAGE_HINT,
   STATUS_HINT,
+  STATUS_SHORT,
   WHATSAPP_HINT,
   WHATSAPP_ID,
   stageLabel,
 } from './config'
 import { C, M, WA_COLOR, inkOn, langColor, stageTone, statusTone, tint } from './theme'
-import { Btn, ChartTip, Chips, Dash, Empty, HexBlock, Icon, InfoDot, Kv, Meter, Panel, PanelHead, Pill, Sq, Status } from './ui'
+import { Btn, ChartTip, Chips, Collapse, Dash, Empty, HexBlock, Icon, InfoDot, Kv, Meter, Panel, PanelHead, Pill, Sq, Status } from './ui'
 import { monthToDate, planMonth, type ScreenProps, type TabId } from './Shell'
 
 export default function Overview(props: ScreenProps & { goTo: (t: TabId) => void }) {
@@ -70,11 +71,16 @@ export default function Overview(props: ScreenProps & { goTo: (t: TabId) => void
 
 type Series = 'spend' | 'cpl' | 'ctr'
 
-const AXIS = { stroke: C.pebble, fontSize: 11, tickLine: false, axisLine: false, tick: { fill: C.pebble } }
+const AXIS = { stroke: C.stone, fontSize: 11, tickLine: false, axisLine: false, tick: { fill: C.stone } }
+/** The card stays with the pointer: the default 400ms glide lagged behind it. */
+const TIP = { isAnimationActive: false }
 
-function Dynamics({ rows, ds }: ScreenProps) {
+/** A day without leads has no price, not a price of zero. */
+const priceOrDash = (v: number) => (v ? moneySmart(v) : '—')
+
+function Dynamics({ rows, crmRows, ds }: ScreenProps) {
   const [series, setSeries] = useState<Series>('spend')
-  const data = dailySeries(rows)
+  const data = dailySeries(rows, crmRows)
 
   const legend: { c: string; l: string; dash?: boolean }[] =
     series === 'spend'
@@ -146,6 +152,7 @@ function Dynamics({ rows, ds }: ScreenProps) {
                   <YAxis yAxisId="l" tickFormatter={(v) => '$' + compact(v)} {...AXIS} width={48} />
                   <YAxis yAxisId="r" orientation="right" tickFormatter={compact} {...AXIS} width={30} />
                   <Tooltip
+                    {...TIP}
                     cursor={{ fill: C.soft }}
                     content={
                       <ChartTip
@@ -153,7 +160,8 @@ function Dynamics({ rows, ds }: ScreenProps) {
                         rows={[
                           { key: 'spend', label: 'Расход', color: M.spend.c, fmt: money },
                           { key: 'leads', label: 'Лиды', color: M.leads.c, fmt: int },
-                          { key: 'cpl', label: 'Цена лида', color: C.coal, fmt: moneySmart },
+                          { key: 'cpl', label: 'Цена лида', color: C.coal, fmt: priceOrDash },
+                          ...(crmRows ? [{ key: 'qual_leads', label: 'Квал-лиды', color: M.qual.c, fmt: int }] : []),
                         ]}
                       />
                     }
@@ -175,8 +183,9 @@ function Dynamics({ rows, ds }: ScreenProps) {
                 <>
                   <YAxis tickFormatter={(v) => '$' + compact(v)} {...AXIS} width={44} />
                   <Tooltip
+                    {...TIP}
                     cursor={{ stroke: C.pebble, strokeDasharray: '3 4' }}
-                    content={<ChartTip title={dateHuman} rows={[{ key: 'cpl', label: 'Цена лида', color: C.coal, fmt: moneySmart }]} />}
+                    content={<ChartTip title={dateHuman} rows={[{ key: 'cpl', label: 'Цена лида', color: C.coal, fmt: priceOrDash }]} />}
                   />
                   <Area type="monotone" dataKey="cpl" stroke={C.coal} strokeWidth={2} fill="url(#v3Cpl)" dot={false} isAnimationActive={false} />
                   {ds.plan.cpl > 0 && <ReferenceLine y={ds.plan.cpl} stroke={C.ember} strokeDasharray="6 5" strokeWidth={1.6} />}
@@ -187,6 +196,7 @@ function Dynamics({ rows, ds }: ScreenProps) {
                 <>
                   <YAxis tickFormatter={(v) => v.toFixed(1) + '%'} {...AXIS} width={44} />
                   <Tooltip
+                    {...TIP}
                     cursor={{ stroke: C.pebble, strokeDasharray: '3 4' }}
                     content={<ChartTip title={dateHuman} rows={[{ key: 'ctr', label: 'CTR', color: C.free, fmt: (v: number) => pct(v) }]} />}
                   />
@@ -234,7 +244,7 @@ function PlanCard({ ds }: { ds: Dataset }) {
                   {r.label}
                 </span>
                 <span className="tabular text-[12.5px] text-stone">
-                  <b className="fig text-[18px] font-[640] text-coal">{r.fmt(r.v)}</b> из {r.fmt(r.t)}
+                  <b className="fig fig-s text-[18px] font-[640] text-coal">{r.fmt(r.v)}</b> из {r.fmt(r.t)}
                 </span>
               </div>
               <div className="flex items-center gap-3">
@@ -331,26 +341,26 @@ function DealPath({ ds, idx, filters, metrics, basis, setBasis, goTo }: ScreenPr
                   key={s.stage}
                   type="button"
                   onClick={() => goTo('deals')}
-                  className="group relative flex flex-col items-center rounded-[12px] px-1 pb-2 text-center transition-colors hover:bg-soft"
+                  className="press group relative row-span-5 grid grid-rows-subgrid justify-items-center rounded-[12px] px-1 pb-2 text-center hover:bg-soft"
                   title={`${s.label} · открыть воронку`}
                 >
                   {/* every station sits in the same 40px box, centred on the track */}
                   <span className="relative grid h-10 w-10 place-items-center">
                     {deepest ? (
                       <span
-                        className="grid h-8 w-8 place-items-center rounded-full text-white shadow-[0_0_0_4px_#fff,0_0_0_7px_rgba(106,76,226,.18)]"
+                        className="grid h-8 w-8 place-items-center rounded-full text-white shadow-[0_0_0_4px_var(--color-card),0_0_0_7px_rgba(106,76,226,.18)]"
                         style={{ background: C.qual }}
                       >
                         <Icon name="check" size={16} stroke={2.4} />
                       </span>
                     ) : (
                       <span
-                        className="h-4 w-4 rounded-full shadow-[0_0_0_4px_#fff] transition-transform group-hover:scale-125"
+                        className="h-4 w-4 rounded-full shadow-[0_0_0_4px_var(--color-card)] transition-transform duration-200 ease-out group-hover:scale-125"
                         style={{ background: tone }}
                       />
                     )}
                   </span>
-                  <span className="mt-2 flex min-h-[32px] items-start px-1 text-[12px] font-[520] leading-[1.3] text-stone group-hover:text-coal">
+                  <span className="mt-2 flex items-start px-1 text-[12px] font-[520] leading-[1.3] text-stone group-hover:text-coal">
                     {s.label}
                   </span>
                   <span className="fig mt-1 text-[26px] leading-none text-coal">{int(s.n)}</span>
@@ -378,7 +388,8 @@ function DealPath({ ds, idx, filters, metrics, basis, setBasis, goTo }: ScreenPr
  */
 function StatusPath({ ds, idx, filters, metrics, goTo }: ScreenProps & { goTo: (t: TabId) => void }) {
   const board = statusBoard(statusTotals(ds, idx, filters), metrics.spend)
-  const n = board.pipeline.length
+  const n = board.before.length
+  const quals = board.qual.reduce((s, r) => s + r.n, 0)
   const parts = [
     ...board.pipeline.map((r, i) => ({ r, tone: statusTone(r, i, n, false) })),
     ...board.side.map((r, i) => ({ r, tone: statusTone(r, i, 0, true) })),
@@ -386,6 +397,7 @@ function StatusPath({ ds, idx, filters, metrics, goTo }: ScreenProps & { goTo: (
     .filter((x) => x.r.n > 0)
     .map(({ r, tone }) => ({
       label: r.label,
+      short: STATUS_SHORT[r.status],
       value: r.n,
       color: tone,
       rows: r.cost !== null ? ([['Цена сделки', moneySmart(r.cost)]] as [string, string][]) : undefined,
@@ -398,16 +410,21 @@ function StatusPath({ ds, idx, filters, metrics, goTo }: ScreenProps & { goTo: (
         icon="route"
         title="Где сейчас лиды"
         hint={STATUS_HINT}
-        sub="Текущий статус лидов периода в CRM, по дате заявки."
+        sub="Текущий этап лидов периода в AmoCRM, по дате заявки. Фиолетовые этапы — квал-лиды."
         right={
           <div className="flex flex-wrap items-center gap-2">
+            {quals > 0 && (
+              <Pill tone="save">
+                {int(quals)} {plural(quals, 'квал-лид', 'квал-лида', 'квал-лидов')}
+              </Pill>
+            )}
             {won && won.n > 0 && (
               <Pill tone="save">
                 {int(won.n)} {plural(won.n, 'сделка', 'сделки', 'сделок')} · {moneySmart(won.cost!)} за сделку
               </Pill>
             )}
             <Btn sm onClick={() => goTo('deals')}>
-              Все статусы <Icon name="chevron" size={13} />
+              Все этапы <Icon name="chevron" size={13} />
             </Btn>
           </div>
         }
@@ -496,9 +513,11 @@ function Streams({ rows, idx, metrics, crmRows }: ScreenProps) {
   const split = splitByLang(rows, idx, crmRows)
   const totalSpend = metrics.spend || 1
   const hasCrm = !!crmRows
-  // WhatsApp quals have no campaign, hence no language — without their own row the
-  // stream quals would not add up to the total.
-  const waQual = (crmRows || []).reduce((s, r) => s + (r.campaign_id === WHATSAPP_ID ? r.qual : 0), 0)
+  // WhatsApp leads have no campaign, hence no language — without their own row the
+  // streams would not add up to the total.
+  const wa = (crmRows || []).filter((r) => r.campaign_id === WHATSAPP_ID)
+  const waLeads = wa.reduce((s, r) => s + r.leads, 0)
+  const waQual = wa.reduce((s, r) => s + r.qual, 0)
   const th = 'px-2 py-[9px] text-right'
   const td = 'px-2 py-2.5 text-right tabular'
   const langs = split.map((s) => LANG_LABEL[s.lang]).join(' / ')
@@ -559,7 +578,7 @@ function Streams({ rows, idx, metrics, crmRows }: ScreenProps) {
                 <td className={`${td} pr-2 text-stone`}>{pct(s.metrics.ctr)}</td>
               </tr>
             ))}
-            {hasCrm && waQual > 0 && (
+            {waLeads > 0 && (
               <tr>
                 <td className="py-2.5 pl-2">
                   <span className="inline-flex items-center gap-2 font-[560] text-coal">
@@ -570,9 +589,9 @@ function Streams({ rows, idx, metrics, crmRows }: ScreenProps) {
                 </td>
                 <td className={td}><Dash /></td>
                 <td className={td}><Dash /></td>
+                <td className={`${td} text-coal`}>{int(waLeads)}</td>
                 <td className={td}><Dash /></td>
-                <td className={td}><Dash /></td>
-                <td className={`${td} font-semibold`} style={{ color: M.qual.ink }}>{int(waQual)}</td>
+                <td className={`${td} font-semibold`} style={{ color: waQual ? M.qual.ink : C.pebble }}>{int(waQual)}</td>
                 <td className={td}><Dash /></td>
                 <td className={`${td} pr-2`}><Dash /></td>
               </tr>
@@ -603,7 +622,8 @@ function DataQuality({ ds }: { ds: Dataset }) {
   const metaLeads = ds.daily.reduce((s, r) => s + r.leads, 0)
   const rate = metaLeads ? (c.rows_matched / metaLeads) * 100 : 0
   const u = c.unmatched
-  const skipped = u.macro + u.unknown_campaign + u.unknown_ad + u.no_utm
+  const skipped = u.macro + u.unknown_campaign + u.unknown_ad
+  const lost = Math.max(0, metaLeads - c.rows_matched)
 
   const reasons = [
     {
@@ -613,7 +633,14 @@ function DataQuality({ ds }: { ds: Dataset }) {
     },
     { label: 'UTM не подставился', n: u.macro, note: 'в CRM пришло буквально {{campaign.name}} — Meta не раскрыла макрос' },
     { label: 'объявления уже нет в кабинете', n: u.unknown_ad, note: 'лид засчитан кампании, но в галерее креативов не показан' },
-    { label: 'без UTM', n: u.no_utm, note: 'заявка пришла не из рекламы' },
+    {
+      label: 'без UTM',
+      n: u.no_utm,
+      note: `засчитаны как WhatsApp, из них ${int(c.qual_whatsapp || 0)} ${plural(c.qual_whatsapp || 0, 'квал', 'квала', 'квалов')}: других источников трафика у проекта нет`,
+    },
+    { label: 'до запуска рекламы', n: u.out_of_window, note: 'сделка создана раньше первого показа, в отчёт не входит' },
+    { label: 'тестовые', n: u.test || 0, note: 'в названии сделки есть слово «тест», в отчёт не входят' },
+    { label: 'без даты', n: u.bad_date, note: 'дата создания не читается, в отчёт не входит' },
   ].filter((r) => r.n > 0)
 
   const hu = c.hist_unmatched
@@ -645,7 +672,7 @@ function DataQuality({ ds }: { ds: Dataset }) {
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center justify-between gap-3 text-left">
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13.5px] text-stone">
           <Icon name="shield" size={16} className="text-stone" />
-          <span className="font-[620] text-coal">Качество данных:</span> CRM сопоставлена с рекламой —
+          <span className="font-[620] text-coal">Качество данных:</span> в AmoCRM нашлось
           <span className="tabular font-semibold text-coal">
             {int(c.rows_matched)} из {int(metaLeads)}
           </span>
@@ -655,7 +682,7 @@ function DataQuality({ ds }: { ds: Dataset }) {
         <span className="flex shrink-0 items-center gap-2 text-[12.5px] text-stone">
           {skipped > 0 && <span className="hidden sm:inline">{int(skipped)} не сопоставлено</span>}
           <span
-            className="grid h-8 w-8 place-items-center rounded-[9px] border border-hair bg-soft text-stone transition-transform"
+            className="grid h-8 w-8 place-items-center rounded-[9px] border border-hair bg-soft text-stone transition-transform duration-300 ease-[cubic-bezier(.22,1,.36,1)]"
             style={{ transform: open ? 'rotate(90deg)' : 'none' }}
           >
             <Icon name="chevron" size={15} />
@@ -663,17 +690,19 @@ function DataQuality({ ds }: { ds: Dataset }) {
         </span>
       </button>
 
-      {open && (
-        <div className="rise mt-3.5 grid gap-6 border-t border-hair pt-3.5 text-[12.5px] lg:grid-cols-2">
+      <Collapse open={open}>
+        {() => (
+        <div className="mt-3.5 grid gap-6 border-t border-hair pt-3.5 text-[12.5px] lg:grid-cols-2">
           <div className="grid content-start gap-2.5">
-            <div className="font-[620] text-coal">Лиды — лист «{c.tab}»</div>
+            <div className="font-[620] text-coal">Выгрузка AmoCRM: {int(c.rows_total)} {plural(c.rows_total, 'сделка', 'сделки', 'сделок')}, в отчёте {int(c.rows_in_window)}</div>
+            <Reason label="по UTM" n={c.rows_matched} note="привязаны к кампании, адсету и креативу" />
             {reasons.map((r) => (
               <Reason key={r.label} {...r} />
             ))}
             <p className="pt-1 text-stone">
-              Разрыв в {int(Math.max(0, metaLeads - c.rows_matched))} лид(ов) — в основном кампании, которые ведут в
-              другую воронку и в эту выгрузку CRM не попадают. Строк на листе: {int(c.rows_total)}, из них в периоде{' '}
-              {int(c.rows_in_window)}.
+              {lost > 0
+                ? `${int(lost)} ${plural(lost, 'лид', 'лида', 'лидов')} Meta в выгрузке не ${plural(lost, 'нашёлся', 'нашлись', 'нашлись')}: сделку могли удалить или объединить с другой.`
+                : 'Все лиды Meta нашлись в выгрузке.'}
             </p>
           </div>
           {c.stages?.length > 0 && (
@@ -691,7 +720,8 @@ function DataQuality({ ds }: { ds: Dataset }) {
             </div>
           )}
         </div>
-      )}
+        )}
+      </Collapse>
     </Panel>
   )
 }
@@ -699,7 +729,7 @@ function DataQuality({ ds }: { ds: Dataset }) {
 function Reason({ label, n, note }: { label: string; n: number; note: string }) {
   return (
     <div className="flex items-start gap-3">
-      <span className="fig w-10 shrink-0 text-right text-[16px] leading-none text-coal">{int(n)}</span>
+      <span className="fig fig-s w-10 shrink-0 text-right text-[16px] leading-none text-coal">{int(n)}</span>
       <span className="text-stone">
         <span className="font-[560] text-coal">{label}</span> — {note}
       </span>

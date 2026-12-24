@@ -1,4 +1,5 @@
 // Presentation-side constants (data-side config lives in scripts/fetch-meta.mjs).
+import STAGES from './crm-stages.json'
 
 // Colors mirror src/index.css @theme — Recharts needs literal strings.
 export const COLORS = {
@@ -30,39 +31,43 @@ export const assetUrl = (p?: string | null) => (p ? import.meta.env.BASE_URL + p
 export const LANG_LABEL: Record<string, string> = { ru: 'RU', en: 'EN', de: 'DE', ge: 'GE', all: 'Все' }
 
 /**
- * Pseudo-campaign for quals with no UTM at all (scripts/fetch-crm.mjs, WHATSAPP_ID):
- * the visitor came from the ad and wrote to WhatsApp from the site instead of
- * filling in the form. Paid quals with no campaign, creative or language.
+ * Pseudo-campaign for deals with no UTM at all (scripts/fetch-crm.mjs, WHATSAPP_ID):
+ * the visitor came from the ad and wrote to WhatsApp instead of filling in the form.
+ * Paid leads and quals with no campaign, creative or language.
  */
 export const WHATSAPP_ID = 'whatsapp'
 export const WHATSAPP_LABEL = 'WhatsApp (без UTM)'
-export const WHATSAPP_COLOR = '#25d366'
 export const WHATSAPP_HINT =
-  'Квалы без UTM: человек пришёл на сайт с рекламы и сразу написал в WhatsApp, минуя форму. ' +
-  'Других источников трафика у сайта нет, поэтому это квалы с рекламы — они входят в общий итог ' +
-  'и CPQL. Своего расхода у строки нет: к кампании и креативу их не привязать.'
+  'Сделки в AmoCRM без UTM. Скорее всего, человек пришёл с рекламы и написал в WhatsApp, минуя форму. ' +
+  'Других источников трафика у проекта нет, поэтому эти лиды и квалы входят в общий итог, в цену лида ' +
+  'и в цену квала. Своего расхода у строки нет: к кампании и креативу их не привязать.'
 
+/** With a country in the CRM export; the AmoCRM one has none, see GEO_HINT_META. */
 export const GEO_HINT =
   'Расход и лиды — из Meta, по стране показа объявления. Квалы — из выгрузки AmoCRM, по стране ' +
   'в карточке сделки. Обычно они сходятся, но человек мог оставить заявку из поездки. ' +
   'Строки без расхода вынесены вниз отдельно.'
 
-/** Geo before the CRM is connected: Meta only, by the country the ad was shown in. */
+/** Geo from Meta alone: the AmoCRM export has no country. */
 export const GEO_HINT_META =
-  'Расход, показы, клики и лиды — из Meta, по стране показа объявления. Квалы по странам появятся, ' +
-  'когда подключим выгрузку AmoCRM. «Самая дешёвая заявка» считается только для стран от 10 лидов: ' +
-  'пара случайных лидов — это шум, а не дешёвая страна.'
-export const GEO_LEDE_META = 'Расход и лиды из Meta по стране показа объявления. Квалы добавятся, когда подключим AmoCRM.'
+  'Расход, показы, клики и лиды — из Meta, по стране показа объявления. Лиды здесь только с формы сайта: ' +
+  'в выгрузке AmoCRM нет страны, поэтому лиды из WhatsApp и квалы по странам не разложить. ' +
+  '«Самая дешёвая заявка» считается только для стран от 10 лидов: пара случайных лидов — это шум, ' +
+  'а не дешёвая страна.'
+export const GEO_LEDE_META = 'Расход и лиды с формы по стране показа объявления. Страны в выгрузке AmoCRM нет, поэтому квалов здесь нет.'
 
 // Meta lead action types are consistent for this account (lead == fb_pixel_lead == onsite_web_lead).
-export const LEAD_HINT = 'Лид = событие «lead» из Meta (совпадает с pixel/onsite-лидом)'
+export const LEAD_HINT =
+  'Заявки с формы сайта (событие «lead» в Meta) плюс сделки в AmoCRM без UTM. Вторые, скорее всего, ' +
+  'написали в WhatsApp, минуя форму. Других источников трафика у проекта нет, поэтому это тоже лиды с рекламы.'
 export const QUAL_HINT =
-  'Квал-лид = сделка в AmoCRM, которая дошла до квалифицированного этапа воронки (этапы уточняются, ' +
-  'когда появится выгрузка). Привязан к дате заявки, так что за последние дни цифра ещё дорастёт — ' +
-  'свежий CPQL всегда выглядит хуже, чем окажется. Пока выгрузки AmoCRM нет, квалы не считаются.'
+  'Квал-лид — сделка, которая в AmoCRM дошла до этапа «Квалификация пройдена» или дальше. Квал остаётся ' +
+  'квалом навсегда, даже если сделку потом закрыли или вернули назад. Привязан к дню заявки, поэтому ' +
+  'последние дни ещё дорастут.'
 
-/** Footer: where the CRM numbers come from, in one line. */
-export const CRM_SOURCE_NOTE = 'квал и статусы — текущий этап сделки в выгрузке AmoCRM'
+/** Footer: what a lead is and where the CRM numbers come from, in one line. */
+export const LEAD_SOURCE_NOTE = 'лид = форма сайта (Meta) + сделка без UTM (WhatsApp)'
+export const CRM_SOURCE_NOTE = 'квал = сделка дошла в AmoCRM до «Квалификация пройдена» или дальше'
 
 /**
  * Manual rebuild = the "Run workflow" button on the Actions page.
@@ -237,29 +242,50 @@ export const BASIS_LABEL: Record<string, string> = {
  * AmoCRM export (a Google Sheet) keeps the CURRENT stage of each deal, not the
  * date each stage was reached. That is a snapshot, not a funnel: a deal closed
  * today may well have had a call and a meeting before. The dashboard therefore
- * shows «where the period's leads are now», in pipeline order, with the stalled
- * and lost ones apart.
+ * shows «where the period's leads are now», in pipeline order, with the lost ones
+ * apart.
  *
- * PLACEHOLDER (19.12.2026): AmoCRM's default pipeline. Replace with the real
- * stage names once the export sheet exists — scripts/fetch-crm.mjs, QUAL_STATUSES.
+ * The stages and which of them are a qual live in crm-stages.json, read by the
+ * pipeline too — one list, so the board and the qual count cannot disagree.
  */
-export const STATUS_PIPELINE = ['Неразобранное', 'Первичный контакт', 'Переговоры', 'Принимают решение', 'Согласование договора', 'Успешно реализовано']
+export const STATUS_BEFORE: string[] = STAGES.before
+export const STATUS_QUAL: string[] = STAGES.qual
+export const STATUS_PIPELINE = [...STATUS_BEFORE, ...STATUS_QUAL]
 /** Deals that stopped moving. */
-export const STATUS_SIDE = ['Закрыто и не реализовано']
-/** The status that means money — the one signal-coloured row, with a cost per deal. */
-export const STATUS_WON = 'Успешно реализовано'
+export const STATUS_SIDE: string[] = STAGES.lost
+/** The status that means money — the one row with a cost per deal. */
+export const STATUS_WON = 'Сделка завершена'
 export const STATUS_LOST = 'Закрыто и не реализовано'
+/** A qual that was closed without a sale: still a qual, by the ledger (scripts/qual-ledger.mjs). */
+export const STATUS_LOST_QUAL: string = STAGES.lost_qual
 
-export const STATUS_LABEL: Record<string, string> = {
-  'Успешно реализовано': 'Сделка',
-  'Закрыто и не реализовано': 'Отказ',
-}
+export const STATUS_LABEL: Record<string, string> = {}
 export const statusLabel = (s: string) => STATUS_LABEL[s] || s
+/** One or two words for the slices of the hexagon; the legend next to it has the full names. */
+export const STATUS_SHORT: Record<string, string> = {
+  'Менеджер назначен': 'Назначен',
+  'Первое касание выполнено': 'Касание',
+  'Квалификация пройдена': 'Квал',
+  'Согласование подборки': 'Подборка',
+  'Zoom / Первый показ назначен': 'Показ',
+  'Zoom / Первый показ отменён': 'Отменён',
+  'Zoom / Первый показ проведён': 'Показан',
+  'Цикл встреч': 'Встречи',
+  'Агентский договор подписан': 'Договор',
+  'Объект забронирован': 'Бронь',
+  'Согласование документов': 'Согласуют',
+  'Документы подписаны': 'Подписаны',
+  'Сделка завершена': 'Сделка',
+  'Закрыто и не реализовано': 'Закрыто',
+  [STATUS_LOST_QUAL]: 'Был квал',
+}
 
 export const STATUS_HINT =
-  'Текущий этап каждой сделки из выгрузки AmoCRM, по дате заявки.\n\n' +
+  'Текущий этап каждой сделки из выгрузки AmoCRM, по дате заявки. Сделки до запуска рекламы и тестовые ' +
+  'не считаются.\n\n' +
   'Это снимок «где сделка сейчас», а не история: выгрузка не хранит, когда сделка прошла каждый этап. ' +
   'Поэтому здесь нет «дошли до этапа» — отказ сегодня мог до этого пройти и звонок, и встречу. ' +
+  'Исключение — квал: его дашборд запоминает, и закрытый квал стоит в строке «Закрыто после квалификации». ' +
   'Цена посчитана только для сделок: весь расход периода / число сделок.'
 
 /**
@@ -267,6 +293,6 @@ export const STATUS_HINT =
  * App.tsx: this CRM has current statuses, not stage history.
  */
 export const TAB_LEDE: Partial<Record<string, string>> = {
-  deals: 'Где сейчас лиды периода: текущий этап каждой сделки в AmoCRM.',
+  deals: 'На каком этапе в AmoCRM сейчас каждый лид периода и сколько из них квал-лидов.',
   geo: 'Расход из Meta по стране показа, квал-лиды из AmoCRM по стране в карточке сделки.',
 }

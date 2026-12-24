@@ -1,0 +1,50 @@
+name: Remember quals
+
+# Once a qual, always a qual. The AmoCRM sheet keeps only the current stage, so this
+# looks at it twice an hour and writes every qualified deal into an encrypted ledger
+# on the `quals` branch (scripts/qual-ledger.mjs). It reads the sheet and nothing
+# else: no Meta, no build, a few seconds a run.
+#
+# GitHub drops many scheduled runs, the full rebuild really happens every 5–9 hours —
+# long enough for a deal to be qualified and closed unseen. Hence a job of its own.
+
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_call: {} # deploy.yml looks once more right before every build
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  ledger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: quals
+          path: state
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Write new quals down
+        env:
+          SHEET_ID: ${{ secrets.SHEET_ID }}
+          QUAL_LEDGER_KEY: ${{ secrets.QUAL_LEDGER_KEY }}
+          LEDGER_FILE: state/quals.json
+        run: |
+          git -C state config user.name 'github-actions[bot]'
+          git -C state config user.email '41898729+github-actions[bot]@users.noreply.github.com'
+          # two runs may meet here: whoever comes second starts over from the newer ledger
+          for try in 1 2 3; do
+            node scripts/qual-ledger.mjs
+            git -C state add quals.json
+            if git -C state diff --cached --quiet; then exit 0; fi
+            git -C state commit -qm 'chore: quals'
+            if git -C state push -q origin HEAD:quals; then exit 0; fi
+            git -C state fetch -q origin quals
+            git -C state reset -q --hard FETCH_HEAD
+          done
+          exit 1

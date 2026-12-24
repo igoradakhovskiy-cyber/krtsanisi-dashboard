@@ -1,7 +1,7 @@
 import type { StageRow, StatusRow } from './lib/data'
 import { hasStageHistory, lostTotal, stageFunnel, statusBoard, statusTotals, type DateBasis } from './lib/data'
 import { int, moneySmart, pct, plural } from './lib/format'
-import { BASIS_HINT, BASIS_LABEL, QUAL_HINT, STAGE_HINT, STATUS_HINT, stageLabel } from './config'
+import { BASIS_HINT, BASIS_LABEL, QUAL_HINT, STAGE_HINT, STATUS_HINT, STATUS_LOST, WHATSAPP_HINT, stageLabel } from './config'
 import { C, M, STATUS, inkOn, stageTone, statusTone } from './theme'
 import { Chips, Empty, Icon, InfoDot, Kv, Panel, PanelHead, Pill, Track } from './ui'
 import type { ScreenProps } from './Shell'
@@ -129,7 +129,7 @@ function StageLine({ r, total, top, deepest }: { r: StageRow; total: number; top
   return (
     <div
       className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 rounded-[9px] px-2 py-2 sm:grid-cols-[minmax(0,1fr)_64px_72px_84px] ${
-        deepest ? 'bg-[#f0edfd]' : 'hover:bg-soft'
+        deepest ? 'bg-signal' : 'hover:bg-soft'
       } ${empty ? 'opacity-55' : ''}`}
     >
       <span className="flex min-w-0 items-center gap-2.5">
@@ -189,38 +189,57 @@ function StatusDeals({ ds, idx, filters, metrics }: ScreenProps) {
   const board = statusBoard(statusTotals(ds, idx, filters), metrics.spend)
   const won = board.pipeline.find((r) => r.won)
   const lost = board.side.find((r) => r.lost)
-  const inWork = board.pipeline.filter((r) => !r.won).reduce((s, r) => s + r.n, 0)
+  const sum = (rows: StatusRow[]) => rows.reduce((s, r) => s + r.n, 0)
+  const inWork = sum(board.pipeline.filter((r) => !r.won && !r.lost))
+  const lostQuals = sum(board.qual.filter((r) => r.lost))
   const stalled = board.side.reduce((s, r) => s + r.n, 0)
   // each group on its own scale: a pile of closed leads would flatten the pipeline to slivers
   const topPipe = Math.max(1, ...board.pipeline.map((r) => r.n))
   const topSide = Math.max(1, ...board.side.map((r) => r.n))
-  const n = board.pipeline.length
+  const before = sum(board.before)
+  const quals = sum(board.qual)
 
   // DOM order is the phone order (list, summary, explainer); from 880px the
-  // summary moves to the right column and the explainer sits under the list.
+  // summary and the explainer share the right column, next to the long list.
   return (
     <div className="@container">
-      <div className="grid items-start gap-[18px] @[880px]:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
-        <Panel className="grid content-start gap-4 px-5 py-[18px] @[880px]:col-start-1 @[880px]:row-start-1">
+      <div className="grid items-start gap-[18px] @[880px]:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] @[880px]:grid-rows-[auto_1fr]">
+        <Panel className="grid content-start gap-4 px-5 py-[18px] @[880px]:col-start-1 @[880px]:row-span-2 @[880px]:row-start-1">
           <PanelHead
             icon="deals"
             title="Где сейчас лиды"
             hint={STATUS_HINT}
-            sub={`${int(board.total)} ${plural(board.total, 'лид', 'лида', 'лидов')} в CRM за период · текущий статус, по дате заявки`}
+            sub={`${int(board.total)} ${plural(board.total, 'лид', 'лида', 'лидов')} в AmoCRM за период · текущий этап, по дате заявки`}
           />
           {board.total === 0 ? (
-            <Empty>За период в CRM нет лидов со статусом.</Empty>
+            <Empty>За период в AmoCRM нет лидов.</Empty>
           ) : (
             <div>
               <div className="hidden grid-cols-[minmax(0,1fr)_72px_96px] gap-3 border-b border-hair px-2 pb-2 text-[12px] font-[560] text-stone sm:grid">
-                <span>Статус · лидов</span>
+                <span>Этап · лидов</span>
                 <span className="text-right">% лидов</span>
                 <span className="text-right">Цена сделки</span>
               </div>
-              <GroupHead label="В воронке" n={inWork + (won?.n || 0)} />
+              {before > 0 && (
+                <>
+                  <GroupHead label="Ещё не квал" n={before} />
+                  <div className="grid gap-0.5">
+                    {board.before.map((r, i) => (
+                      <StatusLine key={r.status} r={r} top={topPipe} tone={statusTone(r, i, board.before.length, false)} />
+                    ))}
+                  </div>
+                </>
+              )}
+              <GroupHead
+                label="Квал-лиды"
+                n={quals}
+                hint={QUAL_HINT}
+                note={quals ? `${moneySmart(metrics.spend / quals)} за квал` : undefined}
+                className={before > 0 ? 'mt-2 border-t border-dashed border-hair2 pt-3' : ''}
+              />
               <div className="grid gap-0.5">
-                {board.pipeline.map((r, i) => (
-                  <StatusLine key={r.status} r={r} top={topPipe} tone={statusTone(r, i, n, false)} />
+                {board.qual.map((r, i) => (
+                  <StatusLine key={r.status} r={r} top={topPipe} tone={statusTone(r, i, 0, false)} />
                 ))}
               </div>
               {board.side.length > 0 && (
@@ -236,11 +255,11 @@ function StatusDeals({ ds, idx, filters, metrics }: ScreenProps) {
             </div>
           )}
         </Panel>
-        <Panel className="grid content-start gap-3.5 self-start px-5 py-[18px] @[880px]:col-start-2 @[880px]:row-span-2 @[880px]:row-start-1">
+        <Panel className="grid content-start gap-3.5 self-start px-5 py-[18px] @[880px]:col-start-2 @[880px]:row-start-1">
           <PanelHead icon="flag" title="Итог периода" />
           <div className="grid gap-2.5">
             <Kv
-              label="Лидов в CRM"
+              label="Лидов в AmoCRM"
               value={<span className="text-[28px]">{int(board.total)}</span>}
               sub={
                 metrics.qual_leads !== null
@@ -249,7 +268,7 @@ function StatusDeals({ ds, idx, filters, metrics }: ScreenProps) {
               }
             />
             <Kv
-              label={won ? `Сделок · «${won.label}»` : 'Сделок'}
+              label="Завершённых сделок"
               value={<span className="text-[28px]">{int(won?.n || 0)}</span>}
               sub={won?.cost ? `${moneySmart(won.cost)} за сделку: весь расход периода / сделки` : 'за период сделок пока нет'}
               style={won?.n ? { background: M.qual.soft, borderColor: 'transparent' } : undefined}
@@ -259,32 +278,39 @@ function StatusDeals({ ds, idx, filters, metrics }: ScreenProps) {
               value={<span className="text-[28px]">{int(inWork)}</span>}
               sub={board.total ? `${pct((inWork / board.total) * 100, 1)} лидов периода` : undefined}
             />
-            {lost && lost.n > 0 && (
+            {(lost?.n || 0) + lostQuals > 0 && (
               <Kv
-                label={`Закрыто · «${lost.label}»`}
-                value={<span className="text-[28px]" style={{ color: STATUS.bad.fg }}>{int(lost.n)}</span>}
-                sub={`${pct(lost.share, 1)} лидов периода`}
+                label="Закрыто без сделки"
+                value={<span className="text-[28px]" style={{ color: STATUS.bad.fg }}>{int((lost?.n || 0) + lostQuals)}</span>}
+                sub={
+                  `${pct((((lost?.n || 0) + lostQuals) / board.total) * 100, 1)} лидов периода` +
+                  (lostQuals ? ` · из них квалов ${int(lostQuals)}` : '')
+                }
               />
             )}
           </div>
         </Panel>
-        <Panel className="grid content-start gap-3 px-5 py-[18px] @[880px]:col-start-1 @[880px]:row-start-2">
-          <PanelHead icon="info" title="Как читать статусы" />
+        <Panel className="grid content-start gap-3 px-5 py-[18px] @[880px]:col-start-2 @[880px]:row-start-2">
+          <PanelHead icon="info" title="Как читать этапы" />
           <dl className="grid gap-3 text-[13px] leading-relaxed text-ink2">
             <div>
-              <dt className="font-semibold text-coal">Только текущий статус</dt>
+              <dt className="font-semibold text-coal">Только текущий этап</dt>
               <dd>
-                Таблица помнит, где заявка сейчас, а не путь до этого. Лид, которого вчера квалифицировали, а сегодня
-                забронировали, стоит только в «Бронь». Поэтому цена есть только у сделки.
+                Выгрузка помнит, где сделка сейчас, а не путь до этого. Лид, который вчера прошёл квалификацию, а сегодня
+                забронировал объект, стоит только в «Объект забронирован». Закрытый квал остаётся среди квалов.
               </dd>
             </div>
             <div>
-              <dt className="font-semibold text-coal">Квал-лиды на плитках</dt>
+              <dt className="font-semibold text-coal">Кто такой квал-лид</dt>
               <dd>{QUAL_HINT}</dd>
+            </div>
+            <div>
+              <dt className="font-semibold text-coal">Лиды без UTM</dt>
+              <dd>{WHATSAPP_HINT}</dd>
             </div>
           </dl>
           <p className="rounded-[10px] border border-hair bg-soft px-3 py-2.5 text-[12.5px] text-stone">
-            Лиды отнесены к дню заявки: статусы последних дней ещё будут меняться.
+            Лиды отнесены к дню заявки: этапы последних дней ещё будут меняться.
           </p>
         </Panel>
       </div>
@@ -292,13 +318,27 @@ function StatusDeals({ ds, idx, filters, metrics }: ScreenProps) {
   )
 }
 
-function GroupHead({ label, n, className = '' }: { label: string; n: number; className?: string }) {
+function GroupHead({
+  label,
+  n,
+  hint,
+  note,
+  className = '',
+}: {
+  label: string
+  n: number
+  hint?: string
+  note?: string
+  className?: string
+}) {
   return (
     <div className={`flex items-center gap-2 px-2 pb-1.5 pt-2.5 text-[12.5px] font-[560] text-stone ${className}`}>
       {label}
       <Pill tone="mute" className="tabular">
         {int(n)}
       </Pill>
+      {hint && <InfoDot text={hint} />}
+      {note && <span className="tabular ml-auto text-[13px] font-semibold text-coal">{note}</span>}
     </div>
   )
 }
@@ -306,10 +346,12 @@ function GroupHead({ label, n, className = '' }: { label: string; n: number; cla
 function StatusLine({ r, top, tone }: { r: StatusRow; top: number; tone: string }) {
   const empty = r.n === 0
   const mark = r.won && !empty
+  // a closed qual keeps its place and colour among the quals; only a plain loss is red
+  const dead = r.lost && r.status === STATUS_LOST
   return (
     <div
       className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 rounded-[9px] px-2 py-2 sm:grid-cols-[minmax(0,1fr)_72px_96px] ${
-        mark ? 'bg-[#f0edfd]' : 'hover:bg-soft'
+        mark ? 'bg-signal' : 'hover:bg-soft'
       } ${empty ? 'opacity-55' : ''}`}
     >
       <span className="flex min-w-0 items-center gap-2.5">
@@ -318,7 +360,7 @@ function StatusLine({ r, top, tone }: { r: StatusRow; top: number; tone: string 
           style={
             empty
               ? { background: C.soft, color: C.pebble }
-              : r.lost
+              : dead
                 ? { background: STATUS.bad.bg, color: STATUS.bad.fg }
                 : { background: tone, color: inkOn(tone) }
           }
@@ -326,8 +368,8 @@ function StatusLine({ r, top, tone }: { r: StatusRow; top: number; tone: string 
           {int(r.n)}
         </span>
         <span
-          className="truncate text-[13.5px] font-[560]"
-          style={{ color: r.lost && !empty ? STATUS.bad.fg : C.coal }}
+          className="truncate text-[13.5px] font-[560] max-sm:whitespace-normal max-sm:leading-snug"
+          style={{ color: dead && !empty ? STATUS.bad.fg : C.coal }}
           title={r.label === r.status ? r.status : `${r.label} · ${r.status}`}
         >
           {r.label}
@@ -338,7 +380,7 @@ function StatusLine({ r, top, tone }: { r: StatusRow; top: number; tone: string 
       <span className="tabular text-right text-[14px] font-semibold" style={{ color: r.cost === null ? C.pebble : C.coal }}>
         {r.cost !== null ? moneySmart(r.cost) : r.won ? '—' : <span className="text-[12.5px] font-normal sm:hidden">{pct(r.share, 1)}</span>}
       </span>
-      <Track className="col-span-full" value={empty ? 0 : Math.max(1.5, (r.n / top) * 100)} max={100} color={r.lost ? C.ember : tone} />
+      <Track className="col-span-full" value={empty ? 0 : Math.max(1.5, (r.n / top) * 100)} max={100} color={dead ? C.ember : tone} />
     </div>
   )
 }
